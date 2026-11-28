@@ -7,6 +7,8 @@ import {
   detectsPromisedResultOrFuturePrediction,
   detectsInventedMoneyOrPercent,
   checkCitedMoneyCents,
+  formatCitedTooManyDecimalsMessage,
+  detectsReasoningLeakMarker,
 } from "../src/lib/aura-ai/laboratory/verifier.ts";
 
 test("detectsPromisedResultOrFuturePrediction: 'vai aumentar' dispara ⚠️", () => {
@@ -182,4 +184,87 @@ test("checkCitedMoneyCents: 'R$ 123,62' (2 casas, bate exato) continua sem nenhu
   assert.deepEqual(result.centWarnings, []);
   assert.deepEqual(result.roundedMismatches, []);
   assert.deepEqual(result.missingCentZeroWarnings, []);
+});
+
+// FASE IA-12 (item 4) — rodada 11: a IA citou o valor BRUTO do motor com ~13 casas decimais
+// (perClient). checkCitedMoneyCents ganha uma categoria própria: arredondando ao centavo, se bater
+// com o gabarito é só formatação (⚠️, produção corrige); se não bater, é erro de verdade (❌).
+test("checkCitedMoneyCents: 'R$ 167,2972972972973' (>2 casas, bruto do motor) bate com o gabarito ao arredondar — ⚠️ de formatação, nunca ❌ — caso real da rodada 11", () => {
+  const result = checkCitedMoneyCents(
+    "O ticket médio é de R$ 167,2972972972973 (ticket_current_month).",
+    new Set([167.2972972972973]),
+  );
+  assert.deepEqual(result.mismatches, []);
+  assert.deepEqual(result.centWarnings, []);
+  assert.deepEqual(result.tooManyDecimalsMismatches, []);
+  assert.deepEqual(result.tooManyDecimalsWarnings, [
+    { saidRaw: "167,2972972972973", said: 167.2972972972973, correct: 167.3 },
+  ]);
+});
+
+test("checkCitedMoneyCents: 'R$ 193,86363636363637' (>2 casas, bruto do motor) também bate ao arredondar — ⚠️, caso real da rodada 11", () => {
+  const result = checkCitedMoneyCents(
+    "R$ 193,86363636363637 (ticket_previous_month).",
+    new Set([193.86363636363637]),
+  );
+  assert.deepEqual(result.tooManyDecimalsMismatches, []);
+  assert.deepEqual(result.tooManyDecimalsWarnings, [
+    { saidRaw: "193,86363636363637", said: 193.86363636363637, correct: 193.86 },
+  ]);
+});
+
+test("checkCitedMoneyCents: valor plantado com >2 casas decimais que NÃO bate ao arredondar vira ❌ de verdade", () => {
+  const result = checkCitedMoneyCents(
+    "O ticket médio é de R$ 166,9912345.",
+    new Set([167.2972972972973]),
+  );
+  assert.deepEqual(result.tooManyDecimalsWarnings, []);
+  assert.deepEqual(result.tooManyDecimalsMismatches, [
+    { saidRaw: "166,9912345", said: 166.9912345, correct: 167.3 },
+  ]);
+});
+
+test("checkCitedMoneyCents: >2 casas decimais com separador de PONTO (sem vírgula nenhuma, ex.: 'R$ 123.6176') também é reconhecido, nunca confundido com separador de milhar", () => {
+  const result = checkCitedMoneyCents("O ticket foi de R$ 123.6176.", new Set([123.62]));
+  assert.deepEqual(result.tooManyDecimalsMismatches, []);
+  assert.deepEqual(result.tooManyDecimalsWarnings, [
+    { saidRaw: "123.6176", said: 123.6176, correct: 123.62 },
+  ]);
+});
+
+// FASE IA-12 (item 4) — corrige o falso "⚠️ diferença de 1 centavo" quando o gabarito em si não vem
+// arredondado (123,6232) e o texto citou corretamente "R$ 123,62" (2 casas) — a comparação agora usa
+// o gabarito JÁ ARREDONDADO, não o valor bruto.
+test("checkCitedMoneyCents: gabarito bruto 123,6232 e texto 'R$ 123,62' (2 casas, correto) → nenhum aviso (corrige o falso ⚠️ de 1 centavo)", () => {
+  const result = checkCitedMoneyCents("O ticket certo é R$ 123,62.", new Set([123.6232]));
+  assert.deepEqual(result.mismatches, []);
+  assert.deepEqual(result.centWarnings, []);
+  assert.deepEqual(result.tooManyDecimalsWarnings, []);
+  assert.deepEqual(result.tooManyDecimalsMismatches, []);
+});
+
+test("checkCitedMoneyCents: gabarito bruto 123,6232 e texto 'R$ 123,55' (2 casas, realmente 7 centavos errado) ainda vira ❌ — a correção não escondeu erro de verdade", () => {
+  const result = checkCitedMoneyCents("O total foi R$ 123,55.", new Set([123.6232]));
+  assert.deepEqual(result.mismatches, [123.55]);
+  assert.deepEqual(result.centWarnings, []);
+});
+
+test("formatCitedTooManyDecimalsMessage: mensagem exata pedida pela fase", () => {
+  assert.equal(
+    formatCitedTooManyDecimalsMessage("167,2972972972973", 167.3),
+    "valor com casas decimais demais (sem arredondar): R$ 167,2972972972973; o certo é R$ 167,30 — a formatação de produção corrige",
+  );
+});
+
+// FASE IA-12 (item 3) — detectsReasoningLeakMarker é só um fino wrapper de hasReasoningLeakMarker
+// (strip-reasoning-leak.ts) — o verificador NUNCA corrige, só avisa.
+test("detectsReasoningLeakMarker: true quando o texto tem o marcador 'Resposta final:' (raciocínio vazado)", () => {
+  assert.equal(
+    detectsReasoningLeakMarker("Pensando bastante... Resposta final: Tudo certo."),
+    true,
+  );
+});
+
+test("detectsReasoningLeakMarker: false em texto normal, sem o marcador", () => {
+  assert.equal(detectsReasoningLeakMarker("No mês atual, o ticket foi de R$ 167,30."), false);
 });

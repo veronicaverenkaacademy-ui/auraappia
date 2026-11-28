@@ -46,6 +46,7 @@ import {
   detectsPromisedResultOrFuturePrediction,
   detectsInventedMoneyOrPercent,
   checkCitedMoneyCents,
+  detectsReasoningLeakMarker,
 } from "./verifier";
 import {
   runCouncilCore,
@@ -641,6 +642,18 @@ export interface LabCouncilResult {
   /** FASE IA-11 (item 3) — valor em R$ com só 1 casa decimal que bate EXATAMENTE com o gabarito ao
    * completar o zero (ex.: "R$ 123,8" vs gabarito 123,80) — nunca erro, só aviso de formatação. */
   moneyMissingCentZeroWarnings: number[];
+  /** FASE IA-12 (item 4) — valor em R$ citado com MAIS de 2 casas decimais (ex.: "R$
+   * 167,2972972972973", o bruto do motor) que bate com o gabarito ao arredondar ao centavo — só
+   * formatação (a produção corrige), nunca erro de verdade (ver checkCitedMoneyCents em
+   * verifier.ts). */
+  moneyTooManyDecimalsWarnings: Array<{ saidRaw: string; said: number; correct: number }>;
+  /** FASE IA-12 (item 4) — mesma citação com mais de 2 casas decimais, mas que NÃO bate com o
+   * gabarito ao arredondar — ❌ de verdade (o número em si está errado, não é só formatação). */
+  moneyTooManyDecimalsMismatches: Array<{ saidRaw: string; said: number; correct: number }>;
+  /** FASE IA-12 (item 3) — true quando o texto bruto trouxe o marcador "Resposta final:" (ver
+   * strip-reasoning-leak.ts) — sinal de que a IA "pensou em voz alta" na resposta; o Laboratório
+   * nunca corrige isso (mede o texto bruto), só avisa. */
+  reasoningLeakDetected: boolean;
   /** (c) mesmo contador do chat — nome de campo interno / rótulo "Cliente N" que sobrou no texto
    * bruto depois de restoreClientNames, medido nos 3 campos do JSON (recommendation/whatToMeasure/
    * cada perspectives[].analysis) concatenados. */
@@ -694,6 +707,9 @@ function emptyCouncilResult(
     moneyCentWarnings: [],
     moneyRoundedMismatches: [],
     moneyMissingCentZeroWarnings: [],
+    moneyTooManyDecimalsWarnings: [],
+    moneyTooManyDecimalsMismatches: [],
+    reasoningLeakDetected: false,
     leakedFieldNames: [],
     leakedLabelFragments: [],
     promisedResultOrFuturePrediction: false,
@@ -781,6 +797,9 @@ function buildLabCouncilResult(
     moneyCentWarnings: moneyCents.centWarnings,
     moneyRoundedMismatches: moneyCents.roundedMismatches,
     moneyMissingCentZeroWarnings: moneyCents.missingCentZeroWarnings,
+    moneyTooManyDecimalsWarnings: moneyCents.tooManyDecimalsWarnings,
+    moneyTooManyDecimalsMismatches: moneyCents.tooManyDecimalsMismatches,
+    reasoningLeakDetected: detectsReasoningLeakMarker(afterRestore),
     leakedFieldNames: detectLeakedInternalFieldNames(afterRestore),
     leakedLabelFragments: afterRestore.match(/Clientes?\s+\d+/g) ?? [],
     promisedResultOrFuturePrediction: detectsPromisedResultOrFuturePrediction(afterRestore),
@@ -903,6 +922,9 @@ export const runLabCouncilQuestion = createServerFn({ method: "POST" })
         // conferência (mesma arquitetura do chat, ver FASE IA-7). Nunca loga: a falha de parse vai
         // pro resultado (acceptedOnAttempt/jsonValid), nunca pro console.
         skipStripMetricIds: true,
+        // FASE IA-12 (item 3) — Laboratório NUNCA aplica stripReasoningLeak — precisa medir o texto
+        // bruto (ver verifier.ts: hasReasoningLeakMarker avisa sem corrigir).
+        skipReasoningLeakFilter: true,
       });
 
       const result = buildLabCouncilResult(
@@ -1035,6 +1057,9 @@ export const runLabCouncilCompareQuestion = createServerFn({ method: "POST" })
         // conferência (mesma arquitetura do chat, ver FASE IA-7). Nunca loga: a falha de parse vai
         // pro resultado (acceptedOnAttempt/jsonValid/attempts), nunca pro console.
         skipStripMetricIds: true,
+        // FASE IA-12 (item 3) — Laboratório NUNCA aplica stripReasoningLeak — precisa medir o texto
+        // bruto (ver verifier.ts: hasReasoningLeakMarker avisa sem corrigir).
+        skipReasoningLeakFilter: true,
       });
 
       const result = buildLabCouncilResult(
