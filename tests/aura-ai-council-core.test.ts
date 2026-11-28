@@ -303,6 +303,72 @@ test("runCouncilCore: Laboratório (skipStripMetricIds=true) também aplica norm
   assert.match(result.recommendation, /R\$ 123,80\b/); // mas o centavo é sempre completado
 });
 
+// FASE IA-12 (item 3) — rodada 11: a IA vazou o próprio raciocínio ("Hmm... Resposta final: ...")
+// direto no Conselho também (recommendation/whatToMeasure/analysis passam pelo mesmo
+// sanitizeCouncilText do chat). Produção (skipReasoningLeakFilter=false, ou omitido — default
+// aplica) corta tudo antes do marcador; o Laboratório (skipReasoningLeakFilter=true) nunca corta,
+// pra continuar medindo o texto bruto.
+test("runCouncilCore: produção corta o raciocínio ANTES de tudo — 'Resposta final:' some e o resto da rede de segurança roda normalmente no texto que sobra", async () => {
+  const { labelMap, names } = labelsForOneClient();
+  const json = JSON.stringify({
+    perspectives: [],
+    recommendation:
+      "Preciso pensar... Hmm, vou calcular. Resposta final: O ticket de Cliente 1 foi de R$ 123,8 (ticket_current_month).",
+    whatToMeasure: "ok",
+    status: "recomendado",
+  });
+  const result = await runCouncilCore({
+    question: "q",
+    generateFn: async () => fakeResult(json),
+    labelMap,
+    names,
+    skipStripMetricIds: false,
+    skipReasoningLeakFilter: false,
+  });
+  assert.doesNotMatch(result.recommendation, /Preciso pensar|Hmm|Resposta final/);
+  assert.match(result.recommendation, /Fernanda Souza/);
+  assert.doesNotMatch(result.recommendation, /ticket_current_month/);
+  assert.match(result.recommendation, /R\$ 123,80\b/);
+});
+
+test("runCouncilCore: skipReasoningLeakFilter OMITIDO (não passado) também aplica o filtro por padrão — produção não precisa passar o valor explicitamente pra ficar protegida", async () => {
+  const { labelMap, names } = labelsForOneClient();
+  const json = JSON.stringify({
+    perspectives: [],
+    recommendation: "Pensando... Resposta final: Tudo certo.",
+    whatToMeasure: "ok",
+    status: "recomendado",
+  });
+  const result = await runCouncilCore({
+    question: "q",
+    generateFn: async () => fakeResult(json),
+    labelMap,
+    names,
+    skipStripMetricIds: false,
+    // skipReasoningLeakFilter OMITIDO de propósito.
+  });
+  assert.equal(result.recommendation, "Tudo certo.");
+});
+
+test("runCouncilCore: Laboratório (skipReasoningLeakFilter=true) NUNCA corta o raciocínio — continua medindo o texto bruto, igual stripMetricIds", async () => {
+  const { labelMap, names } = labelsForOneClient();
+  const json = JSON.stringify({
+    perspectives: [],
+    recommendation: "Preciso pensar... Resposta final: Tudo certo.",
+    whatToMeasure: "ok",
+    status: "recomendado",
+  });
+  const result = await runCouncilCore({
+    question: "q",
+    generateFn: async () => fakeResult(json),
+    labelMap,
+    names,
+    skipStripMetricIds: true,
+    skipReasoningLeakFilter: true,
+  });
+  assert.match(result.recommendation, /Preciso pensar.*Resposta final: Tudo certo\./);
+});
+
 test("runCouncilCore: Laboratório (skipStripMetricIds=true) NUNCA aplica stripMetricIds — ids de métrica continuam intactos", async () => {
   const { labelMap, names } = labelsForOneClient();
   const result = await runCouncilCore({

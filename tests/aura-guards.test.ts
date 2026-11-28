@@ -206,12 +206,12 @@ test("GUARDA: LAB_BUILD_TAG é uma constante exportada e não-vazia", async () =
   assert.ok(LAB_BUILD_TAG.length > 0);
 });
 
-// FASE IA-11 (item 7) — esta fase tocou o Laboratório de novo (council-core.ts, laboratory.functions.ts,
-// verifier.ts, normalize-pt-br.ts, statement-checks.ts) — a etiqueta precisa ter avançado pra
-// "IA-11" (atualização à mão, ver comentário em build-tag.ts).
-test("GUARDA: LAB_BUILD_TAG está em 'IA-11' nesta fase", async () => {
+// FASE IA-12 (item 5) — esta fase tocou o Laboratório de novo (council-core.ts, laboratory.functions.ts,
+// verifier.ts, normalize-pt-br.ts, system-prompt.ts, strip-reasoning-leak.ts) — a etiqueta precisa ter
+// avançado pra "IA-12" (atualização à mão, ver comentário em build-tag.ts).
+test("GUARDA: LAB_BUILD_TAG está em 'IA-12' nesta fase", async () => {
   const { LAB_BUILD_TAG } = await import("../src/lib/aura-ai/laboratory/build-tag.ts");
-  assert.equal(LAB_BUILD_TAG, "IA-11");
+  assert.equal(LAB_BUILD_TAG, "IA-12");
 });
 
 test("GUARDA: a tela do Laboratório importa LAB_BUILD_TAG e renderiza o aviso de divergência tela/servidor", () => {
@@ -562,11 +562,23 @@ test("GUARDA: regra 23 ('mais saída' = mais atendimentos, usa topByAttendances,
 // FASE IA-11 (item 6) — rodada 10: a IA escreveu "R$ 123,6" (devia ser R$ 123,62) e prometeu uma
 // funcionalidade que o app pode não ter ("se você registrar as vendas de produtos..."). Regras 24 e 25
 // ACRESCENTADAS (as 23 anteriores continuam exatamente como estavam, sem renumerar).
-test("GUARDA: regra 24 (centavos exatos, nunca arredondar) e regra 25 (nunca pedir pra registrar/ativar/configurar, nunca prometer funcionalidade desconhecida) estão presentes, sem renumerar as 23 anteriores", () => {
+//
+// FASE IA-12 (item 1) — rodada 11: a regra 24 original ("centavos EXATOS ... nunca arredonde") travou
+// o modelo quando o motor entrega um valor com ~13 casas decimais (perClient) — ele tentou obedecer
+// "nunca arredonde" E "centavos exatos" ao mesmo tempo e vazou o próprio raciocínio pro texto. Regra
+// 24 REESCRITA (agora pede exatamente 2 casas, arredondando quando o bloco trouxer mais) — regra 25
+// continua literalmente igual.
+test("GUARDA: regra 24 REESCRITA (sempre 2 casas decimais em R$, arredonda quando o bloco trouxer mais) e regra 25 (inalterada) estão presentes, sem renumerar as 23 anteriores", () => {
   const src = readFileSync(new URL("../src/lib/aura-ai/system-prompt.ts", import.meta.url), "utf8");
-  assert.match(src, /24\.\s*Escreva todo valor em R\$ com os centavos EXATOS do bloco de métricas/);
-  assert.match(src, /nunca arredonde nem corte casas decimais/);
-  assert.match(src, /nunca escreva "R\$ 123,6" quando o valor exato é R\$ 123,62/);
+  assert.match(src, /24\.\s*Escreva todo valor em R\$ com EXATAMENTE DUAS casas decimais/);
+  assert.match(src, /167,2972972972973 → R\$ 167,30; 193,86363636363637 → R\$ 193,86/);
+  assert.match(src, /É PROIBIDO escrever mais de 2 casas decimais em R\$/);
+  assert.match(src, /é PROIBIDO cortar para só 1 casa/);
+  assert.doesNotMatch(
+    src,
+    /centavos EXATOS do bloco de métricas.*nunca arredonde nem corte casas decimais/,
+    "o texto ANTIGO da regra 24 (que travou o modelo na rodada 11) não deveria sobrar no arquivo",
+  );
   assert.match(
     src,
     /25\.\s*Nunca peça nem sugira que a dona "registre", "ative" ou "configure" algo no aplicativo/,
@@ -574,6 +586,22 @@ test("GUARDA: regra 24 (centavos exatos, nunca arredondar) e regra 25 (nunca ped
   assert.match(src, /nunca prometa funcionalidades que você não conhece/);
   assert.match(src, /diga apenas que ainda não tem esse dado/);
   for (let n = 1; n <= 23; n++) {
+    assert.match(src, new RegExp(`${n}\\.\\s`), `regra ${n} deveria continuar presente`);
+  }
+});
+
+// FASE IA-12 (item 1) — rodada 11: a resposta real mostrou o PRÓPRIO raciocínio ("Hmm, para não
+// contrariar a regra... Resposta final: ...") direto pra dona. Regra 26 NOVA (24 reescrita acima, 25 e
+// as 23 regras originais continuam intactas).
+test("GUARDA: regra 26 NOVA (nunca mostrar raciocínio/autocorreção, nunca 'Resposta final:') está presente, sem alterar as 25 anteriores", () => {
+  const src = readFileSync(new URL("../src/lib/aura-ai/system-prompt.ts", import.meta.url), "utf8");
+  assert.match(
+    src,
+    /26\.\s*Nunca mostre seu próprio raciocínio, dúvida ou autocorreção no texto da resposta/,
+  );
+  assert.match(src, /"Resposta final:"/);
+  assert.match(src, /escreva SÓ a resposta final já pronta/);
+  for (let n = 1; n <= 25; n++) {
     assert.match(src, new RegExp(`${n}\\.\\s`), `regra ${n} deveria continuar presente`);
   }
 });
@@ -638,6 +666,70 @@ test("GUARDA: produção aplica stripMetricIds em chatWithAura (direto) e askCou
       "o Laboratório, ao usar runCouncilCore, deve sempre passar skipStripMetricIds: true",
     );
   }
+});
+
+// FASE IA-12 (item 3) — rodada 11: a IA vazou o próprio raciocínio ("Hmm... Resposta final: ...")
+// direto na resposta. Guarda estática análoga à de stripMetricIds (mesma arquitetura):
+// chatWithAura/askCouncil aplicam stripReasoningLeak; laboratory.functions.ts NUNCA chama a função
+// direto, sempre passando skipReasoningLeakFilter: true pro núcleo compartilhado.
+test("GUARDA: produção aplica stripReasoningLeak em chatWithAura (direto) e askCouncil (skipReasoningLeakFilter: false via council-core); laboratory.functions.ts sempre passa skipReasoningLeakFilter: true, nunca chama a função direto", () => {
+  const prodSrc = readFileSync(new URL("../src/lib/aura.functions.ts", import.meta.url), "utf8");
+  assert.match(
+    prodSrc,
+    /import\s*\{\s*stripReasoningLeak\s*\}\s*from\s*"@\/lib\/aura-ai\/strip-reasoning-leak"/,
+  );
+
+  const chatStart = prodSrc.indexOf("export const chatWithAura");
+  assert.ok(chatStart > -1, "chatWithAura não encontrada");
+  const chatBody = prodSrc.slice(chatStart, prodSrc.indexOf("export const", chatStart + 1));
+  assert.match(
+    chatBody,
+    /stripReasoningLeak\(/,
+    "chatWithAura deveria aplicar stripReasoningLeak direto",
+  );
+
+  const councilStart = prodSrc.indexOf("export const askCouncil");
+  assert.ok(councilStart > -1, "askCouncil não encontrada");
+  const councilBody = prodSrc.slice(
+    councilStart,
+    prodSrc.indexOf("export const", councilStart + 1),
+  );
+  assert.match(
+    councilBody,
+    /skipReasoningLeakFilter:\s*false/,
+    "askCouncil deveria passar skipReasoningLeakFilter: false (aplica o filtro)",
+  );
+
+  const coreSrc = readFileSync(
+    new URL("../src/lib/aura-ai/council-core.ts", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    coreSrc,
+    /skipReasoningLeakFilter\s*\?\s*text\s*:\s*stripReasoningLeak\(text\)/,
+    "council-core.ts deveria aplicar stripReasoningLeak condicionalmente ao flag",
+  );
+
+  const labSrc = readFileSync(
+    new URL("../src/lib/aura-ai/laboratory/laboratory.functions.ts", import.meta.url),
+    "utf8",
+  );
+  assert.doesNotMatch(
+    labSrc,
+    /\bstripReasoningLeak\(/,
+    "o Laboratório nunca deve chamar stripReasoningLeak diretamente",
+  );
+  const labRunCouncilMatches = labSrc.match(/runCouncilCore\(/g) ?? [];
+  const labSkipReasoningMatches = labSrc.match(/skipReasoningLeakFilter:\s*true/g) ?? [];
+  assert.ok(
+    labRunCouncilMatches.length >= 2,
+    "o Laboratório deveria ter 2 chamadas a runCouncilCore",
+  );
+  assert.equal(
+    labSkipReasoningMatches.length,
+    labRunCouncilMatches.length,
+    "toda chamada do Laboratório a runCouncilCore deve passar skipReasoningLeakFilter: true",
+  );
 });
 
 test("GUARDA: os nomes literais citados nas regras 10/15 do system-prompt vêm do MESMO lugar que sanitize-internal-field-names.ts (nunca redigitados)", () => {

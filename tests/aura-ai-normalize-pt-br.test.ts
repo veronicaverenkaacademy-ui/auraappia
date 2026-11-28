@@ -128,3 +128,74 @@ test("normalizePtBrNumbers: completar o zero é IDEMPOTENTE — rodar duas vezes
 test("normalizePtBrNumbers: 'R$ 123.8' (ponto decimal, 1 casa) vira 'R$ 123,80' — as duas regras (decimal->vírgula + completa zero) se somam", () => {
   assert.equal(normalizePtBrNumbers("O ticket foi de R$ 123.8."), "O ticket foi de R$ 123,80.");
 });
+
+// FASE IA-12 (item 2) — rodada 11: o motor entrega perClient (ticket médio) com a precisão bruta de
+// uma divisão de ponto flutuante — sem arredondamento aqui, a IA via esses números literais e tentava
+// obedecer a regra 24 ("centavos EXATOS") escrevendo-os inteiros, ou vazava o próprio raciocínio de
+// arredondamento pro texto. Casos reais da rodada 11 (ticket_current_month/ticket_previous_month).
+test("normalizePtBrNumbers: 'R$ 167,2972972972973' (perClient bruto, >2 casas) arredonda pro centavo — caso real da rodada 11", () => {
+  assert.equal(
+    normalizePtBrNumbers(
+      "O ticket médio por cliente é de R$ 167,2972972972973 (ticket_current_month).",
+    ),
+    "O ticket médio por cliente é de R$ 167,30 (ticket_current_month).",
+  );
+});
+
+test("normalizePtBrNumbers: 'R$ 193,86363636363637' (perClient bruto, >2 casas) arredonda pro centavo — caso real da rodada 11", () => {
+  assert.equal(
+    normalizePtBrNumbers("R$ 193,86363636363637 (ticket_previous_month)."),
+    "R$ 193,86 (ticket_previous_month).",
+  );
+});
+
+test("normalizePtBrNumbers: >2 casas decimais com ponto de milhar NO INTEIRO (ex.: 'R$ 1.234,5678') arredonda e preserva o milhar", () => {
+  assert.equal(
+    normalizePtBrNumbers("Receita de R$ 1.234,5678 no total."),
+    "Receita de R$ 1.234,57 no total.",
+  );
+});
+
+test("normalizePtBrNumbers: >2 casas decimais com PONTO como separador decimal (sem vírgula nenhuma) também arredonda", () => {
+  assert.equal(normalizePtBrNumbers("O ticket foi de R$ 123.6176."), "O ticket foi de R$ 123,62.");
+});
+
+test("normalizePtBrNumbers: arredondamento com CARRY pros centavos (99,996 -> 100,00) soma 1 na parte inteira corretamente", () => {
+  assert.equal(normalizePtBrNumbers("O total foi R$ 99,996."), "O total foi R$ 100,00.");
+});
+
+test("normalizePtBrNumbers: >2 casas decimais NUNCA toca 'R$ 1.800'/'R$ 5.370' (inteiros com separador de milhar, sem decimal)", () => {
+  assert.equal(
+    normalizePtBrNumbers("Receita de R$ 1.800 até hoje."),
+    "Receita de R$ 1.800 até hoje.",
+  );
+  assert.equal(normalizePtBrNumbers("Faturamento de R$ 5.370."), "Faturamento de R$ 5.370.");
+});
+
+test("normalizePtBrNumbers: >2 casas decimais NUNCA toca 'R$ 123,62' (já 2 casas) nem 'R$ 123,80' (1 casa completada)", () => {
+  assert.equal(normalizePtBrNumbers("O ticket certo é R$ 123,62."), "O ticket certo é R$ 123,62.");
+  assert.equal(normalizePtBrNumbers("O ticket foi de R$ 123,8."), "O ticket foi de R$ 123,80.");
+});
+
+test("normalizePtBrNumbers: arredondamento de >2 casas decimais é IDEMPOTENTE — rodar duas vezes dá o mesmo resultado", () => {
+  const once = normalizePtBrNumbers("O ticket médio é de R$ 167,2972972972973.");
+  const twice = normalizePtBrNumbers(once);
+  assert.equal(once, "O ticket médio é de R$ 167,30.");
+  assert.equal(twice, once);
+});
+
+test("normalizePtBrNumbers: >2 casas decimais dentro de crase nunca é tocado", () => {
+  assert.equal(
+    normalizePtBrNumbers("Use `R$ 167,2972972972973` como exemplo."),
+    "Use `R$ 167,2972972972973` como exemplo.",
+  );
+});
+
+test("normalizePtBrNumbers: texto real completo da rodada 11 (dois valores de ticket médio) arredonda os dois, sem afetar o resto da frase", () => {
+  assert.equal(
+    normalizePtBrNumbers(
+      "No mês atual, o ticket médio por cliente é de R$ 167,2972972972973 (ticket_current_month). No mês anterior foi de R$ 193,86363636363637 (ticket_previous_month).",
+    ),
+    "No mês atual, o ticket médio por cliente é de R$ 167,30 (ticket_current_month). No mês anterior foi de R$ 193,86 (ticket_previous_month).",
+  );
+});

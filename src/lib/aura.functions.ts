@@ -30,6 +30,7 @@ import {
 import { normalizePtBrNumbers } from "@/lib/aura-ai/normalize-pt-br";
 import { sanitizeInternalFieldNames } from "@/lib/aura-ai/sanitize-internal-field-names";
 import { stripMetricIds } from "@/lib/aura-ai/strip-metric-ids";
+import { stripReasoningLeak } from "@/lib/aura-ai/strip-reasoning-leak";
 import { runCouncilCore, logCouncilParseFailure } from "@/lib/aura-ai/council-core";
 
 // ---- Types shared with the client ----
@@ -274,13 +275,19 @@ export const chatWithAura = createServerFn({ method: "POST" })
       messages: data.messages,
     });
 
-    // FASE IA-3 (item 3) / FASE IA-6 (item 2) / FASE IA-7 (item 2) — ordem fixa das 4 redes de
-    // segurança determinísticas: restoreClientNames (rótulo -> nome real) -> sanitizeInternalFieldNames
-    // (remove vazamento de campo interno/comentário pra si mesma) -> stripMetricIds (remove id técnico
-    // de métrica — a dona não deveria ver "(vanishing_clients_total)") -> normalizePtBrNumbers
-    // (formatação pt-BR), sempre nessa ordem — cada uma espera o texto já tratado pela anterior.
+    // FASE IA-3 (item 3) / FASE IA-6 (item 2) / FASE IA-7 (item 2) / FASE IA-12 (item 3) — ordem fixa
+    // das 5 redes de segurança determinísticas: stripReasoningLeak (corta qualquer "pensar em voz
+    // alta" vazado, ver strip-reasoning-leak.ts) -> restoreClientNames (rótulo -> nome real) ->
+    // sanitizeInternalFieldNames (remove vazamento de campo interno/comentário pra si mesma) ->
+    // stripMetricIds (remove id técnico de métrica — a dona não deveria ver
+    // "(vanishing_clients_total)") -> normalizePtBrNumbers (formatação pt-BR), sempre nessa ordem —
+    // cada uma espera o texto já tratado pela anterior.
     const reply = normalizePtBrNumbers(
-      stripMetricIds(sanitizeInternalFieldNames(restoreClientNames(result.text, labelMap, names))),
+      stripMetricIds(
+        sanitizeInternalFieldNames(
+          restoreClientNames(stripReasoningLeak(result.text), labelMap, names),
+        ),
+      ),
     );
     return { reply: result.truncated ? `${reply}${TRUNCATED_WARNING}` : reply };
   });
@@ -323,6 +330,9 @@ export const askCouncil = createServerFn({ method: "POST" })
       // Produção aplica stripMetricIds (a dona não deveria ver ids técnicos de métrica) — nunca no
       // Laboratório, que precisa deles intactos pra conferência (ver FASE IA-7).
       skipStripMetricIds: false,
+      // FASE IA-12 (item 3) — produção aplica stripReasoningLeak (nunca mostrar "pensar em voz alta")
+      // — nunca no Laboratório, que precisa medir o texto bruto.
+      skipReasoningLeakFilter: false,
       onParseFailure: (info) => logCouncilParseFailure("council", info),
     });
 

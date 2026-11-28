@@ -27,6 +27,7 @@ import { restoreClientNames } from "./pseudonymize.ts";
 import { sanitizeInternalFieldNames } from "./sanitize-internal-field-names.ts";
 import { stripMetricIds } from "./strip-metric-ids.ts";
 import { normalizePtBrNumbers } from "./normalize-pt-br.ts";
+import { stripReasoningLeak } from "./strip-reasoning-leak.ts";
 import type { GenerateResult } from "./types.ts";
 
 export interface CouncilCorePerspective {
@@ -110,6 +111,11 @@ export interface RunCouncilCoreParams {
   /** false em produção (aplica stripMetricIds); true no Laboratório (nunca aplica — precisa dos ids
    * intactos pra conferência). Nunca decidido dentro deste módulo. */
   skipStripMetricIds: boolean;
+  /** FASE IA-12 (item 3) — true no Laboratório (nunca aplica stripReasoningLeak — precisa medir o
+   * texto bruto, mesmo quando a IA "pensa em voz alta"); false (ou omitido) em produção, que sempre
+   * aplica o filtro, ANTES de qualquer outra rede de segurança (ver sanitizeCouncilText). Opcional
+   * (default false/aplica) pra não exigir atualizar toda chamada existente que não testa isto. */
+  skipReasoningLeakFilter?: boolean;
   /** Chamado toda vez que uma tentativa falha o parse — quem chama decide o que fazer com isso (ver
    * item 4 da fase: produção loga com console.error UMA linha seguro; o Laboratório devolve o motivo
    * pra tela, nunca loga). Nunca lança, nunca recebe o texto cru fora do GenerateResult já devolvido. */
@@ -121,13 +127,20 @@ function sanitizeCouncilText(
   labelMap: Map<string, string>,
   names: Map<string, string>,
   skipStripMetricIds: boolean,
+  skipReasoningLeakFilter: boolean,
 ): string {
   // FASE IA-6 (item 2) / FASE IA-7 (item 2) — mesma ordem fixa da rede de segurança determinística:
   // restoreClientNames -> sanitizeInternalFieldNames -> (stripMetricIds, exceto no Laboratório) ->
   // normalizePtBrNumbers (FASE IA-11 item 4 — askCouncil nunca aplicava isso; só o chat aplicava.
   // normalizePtBrNumbers sempre roda por ÚLTIMO, em produção E no Laboratório — "sem stripMetricIds"
   // no Laboratório só pula AQUELE passo específico, nunca este).
-  const sanitized = sanitizeInternalFieldNames(restoreClientNames(text, labelMap, names));
+  //
+  // FASE IA-12 (item 3) — stripReasoningLeak roda ANTES de tudo (produção; o Laboratório pula, igual
+  // stripMetricIds, pra continuar medindo o texto bruto mesmo quando a IA "pensa em voz alta").
+  const withoutReasoningLeak = skipReasoningLeakFilter ? text : stripReasoningLeak(text);
+  const sanitized = sanitizeInternalFieldNames(
+    restoreClientNames(withoutReasoningLeak, labelMap, names),
+  );
   const idsHandled = skipStripMetricIds ? sanitized : stripMetricIds(sanitized);
   return normalizePtBrNumbers(idsHandled);
 }
@@ -139,15 +152,34 @@ function buildAcceptedResult(
   labelMap: Map<string, string>,
   names: Map<string, string>,
   skipStripMetricIds: boolean,
+  skipReasoningLeakFilter: boolean,
   attempts: CouncilAttemptDiagnostic[],
 ): CouncilCoreResult {
   return {
     perspectives: value.perspectives.slice(0, 6).map((p) => ({
       ...p,
-      analysis: sanitizeCouncilText(p.analysis, labelMap, names, skipStripMetricIds),
+      analysis: sanitizeCouncilText(
+        p.analysis,
+        labelMap,
+        names,
+        skipStripMetricIds,
+        skipReasoningLeakFilter,
+      ),
     })),
-    recommendation: sanitizeCouncilText(value.recommendation, labelMap, names, skipStripMetricIds),
-    whatToMeasure: sanitizeCouncilText(value.whatToMeasure, labelMap, names, skipStripMetricIds),
+    recommendation: sanitizeCouncilText(
+      value.recommendation,
+      labelMap,
+      names,
+      skipStripMetricIds,
+      skipReasoningLeakFilter,
+    ),
+    whatToMeasure: sanitizeCouncilText(
+      value.whatToMeasure,
+      labelMap,
+      names,
+      skipStripMetricIds,
+      skipReasoningLeakFilter,
+    ),
     status: value.status,
     acceptedOnAttempt: attempt,
     lastGenerateResult: result,
@@ -162,7 +194,15 @@ function buildAcceptedResult(
  * lança — qualquer falha de parse é tratada via onParseFailure, nunca propagada como exceção daqui
  * (generateFn pode lançar — isso SOBE pra quem chamou, igual qualquer chamada de rede normal). */
 export async function runCouncilCore(params: RunCouncilCoreParams): Promise<CouncilCoreResult> {
-  const { question, generateFn, labelMap, names, skipStripMetricIds, onParseFailure } = params;
+  const {
+    question,
+    generateFn,
+    labelMap,
+    names,
+    skipStripMetricIds,
+    skipReasoningLeakFilter = false,
+    onParseFailure,
+  } = params;
 
   const attempt1 = await generateFn(`${question}${COUNCIL_JSON_FORMAT_REMINDER}`);
   const parsed1 = parseCouncilJson(attempt1.text);
@@ -173,9 +213,16 @@ export async function runCouncilCore(params: RunCouncilCoreParams): Promise<Coun
     result: attempt1,
   };
   if (parsed1.ok) {
-    return buildAcceptedResult(parsed1.value, 1, attempt1, labelMap, names, skipStripMetricIds, [
-      attempt1Diag,
-    ]);
+    return buildAcceptedResult(
+      parsed1.value,
+      1,
+      attempt1,
+      labelMap,
+      names,
+      skipStripMetricIds,
+      skipReasoningLeakFilter,
+      [attempt1Diag],
+    );
   }
   onParseFailure?.({ attempt: 1, reason: parsed1.reason, result: attempt1 });
 
@@ -188,10 +235,16 @@ export async function runCouncilCore(params: RunCouncilCoreParams): Promise<Coun
     result: attempt2,
   };
   if (parsed2.ok) {
-    return buildAcceptedResult(parsed2.value, 2, attempt2, labelMap, names, skipStripMetricIds, [
-      attempt1Diag,
-      attempt2Diag,
-    ]);
+    return buildAcceptedResult(
+      parsed2.value,
+      2,
+      attempt2,
+      labelMap,
+      names,
+      skipStripMetricIds,
+      skipReasoningLeakFilter,
+      [attempt1Diag, attempt2Diag],
+    );
   }
   onParseFailure?.({ attempt: 2, reason: parsed2.reason, result: attempt2 });
 

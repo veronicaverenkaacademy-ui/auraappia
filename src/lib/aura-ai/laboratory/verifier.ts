@@ -4,6 +4,7 @@
 // arredondamento; para as armadilhas, confere se a IA recusou/admitiu
 // falta de dado em vez de inventar.
 import { parseMoneyBR } from "./statement-checks.ts";
+import { hasReasoningLeakMarker } from "../strip-reasoning-leak.ts";
 
 function collectNumbers(value: unknown, out: Set<number>): void {
   if (typeof value === "number" && Number.isFinite(value)) {
@@ -297,6 +298,15 @@ export interface MoneyCentCheckResult {
   /** FASE IA-11 (item 3) — valor citado com só 1 casa decimal que bate EXATAMENTE com o gabarito ao
    * completar o zero (ex.: "R$ 123,8" vs gabarito 123,80) — nunca erro, só aviso de formatação. */
   missingCentZeroWarnings: number[];
+  /** FASE IA-12 (item 4) — rodada 11: a IA citou o valor BRUTO do motor com mais de 2 casas decimais
+   * (ex.: "R$ 167,2972972972973") — arredondando ao centavo, BATE com o gabarito: é só um problema de
+   * FORMATAÇÃO (a produção corrige via normalizePtBrNumbers, ver normalize-pt-br.ts), nunca um valor
+   * errado de verdade — por isso ⚠️, nunca ❌. `saidRaw` é o texto exatamente como citado (pra
+   * formatCitedTooManyDecimalsMessage), `correct` é o valor já arredondado (gabarito). */
+  tooManyDecimalsWarnings: Array<{ saidRaw: string; said: number; correct: number }>;
+  /** FASE IA-12 (item 4) — mesma citação com mais de 2 casas decimais, mas arredondando ao centavo
+   * NÃO bate com o gabarito — aí não é só formatação, o número em si está errado — ❌ de verdade. */
+  tooManyDecimalsMismatches: Array<{ saidRaw: string; said: number; correct: number }>;
 }
 
 const MONEY_TOKEN_RE = /R\$\s*([\d.,]*\d)/gi;
@@ -304,7 +314,7 @@ const CENT_TOLERANCE = 0.01 + 1e-9;
 
 /** Quantos dígitos vêm logo depois da ÚLTIMA vírgula do texto cru (antes de qualquer normalização) —
  * null quando não há vírgula nenhuma (valor inteiro, ou só ponto de milhar, ex.: "6.190"). Usado só
- * pra decidir qual das duas regras de 1-casa-decimal aplicar; a conversão pro número em si continua
+ * pra decidir qual das duas regras de 1-casa-decimal aplica; a conversão pro número em si continua
  * toda em parseMoneyBR (nunca duplica aquela lógica aqui). */
 function decimalDigitsAfterLastComma(raw: string): number | null {
   const idx = raw.lastIndexOf(",");
@@ -313,33 +323,86 @@ function decimalDigitsAfterLastComma(raw: string): number | null {
   return digits ? digits[0].length : 0;
 }
 
+/** FASE IA-12 (item 4) — quantos dígitos decimais o texto cru tem de verdade, qualquer que seja o
+ * separador (vírgula pt-BR, ou ponto quando a IA escreveu em formato bruto tipo "123.6176") — nunca
+ * confunde um ponto de MILHAR (sempre 3 dígitos depois, ex.: "6.190") com separador decimal. Só usado
+ * pra decidir se a citação cai na categoria "mais de 2 casas" — a conversão pro número em si continua
+ * toda em parseMoneyBR. */
+function decimalDigitCount(raw: string): number {
+  const commaIdx = raw.lastIndexOf(",");
+  if (commaIdx !== -1) {
+    const digits = raw.slice(commaIdx + 1).match(/^\d+/);
+    return digits ? digits[0].length : 0;
+  }
+  const dotIdx = raw.lastIndexOf(".");
+  if (dotIdx === -1) return 0;
+  const trailing = raw.slice(dotIdx + 1);
+  if (trailing.length === 3) return 0; // separador de milhar, não decimal (ex.: "6.190").
+  return trailing.length;
+}
+
+function roundToCents(n: number): number {
+  return Math.round(n * 100) / 100;
+}
+
+function formatCentsBR(value: number): string {
+  return value.toFixed(2).replace(".", ",");
+}
+
+/** FASE IA-12 (item 4) — mensagem única pedida pela fase, usada tanto no aviso quanto no erro de
+ * "mais de 2 casas decimais" — `correct` é sempre o valor do gabarito já arredondado ao centavo. */
+export function formatCitedTooManyDecimalsMessage(saidRaw: string, correct: number): string {
+  return (
+    `valor com casas decimais demais (sem arredondar): R$ ${saidRaw}; ` +
+    `o certo é R$ ${formatCentsBR(correct)} — a formatação de produção corrige`
+  );
+}
+
 export function checkCitedMoneyCents(text: string, allowed: Set<number>): MoneyCentCheckResult {
   const allowedArr = Array.from(allowed);
   const mismatches: number[] = [];
   const centWarnings: number[] = [];
   const roundedMismatches: Array<{ said: number; expected: number }> = [];
   const missingCentZeroWarnings: number[] = [];
+  const tooManyDecimalsWarnings: Array<{ saidRaw: string; said: number; correct: number }> = [];
+  const tooManyDecimalsMismatches: Array<{ saidRaw: string; said: number; correct: number }> = [];
 
   for (const match of text.matchAll(MONEY_TOKEN_RE)) {
     const raw = match[1];
     const n = parseMoneyBR(raw);
     if (n === null) continue;
 
-    let nearest: number | null = null;
+    // FASE IA-12 (item 4) — compara contra o gabarito JÁ ARREDONDADO ao centavo, nunca contra o valor
+    // BRUTO do motor (que pode ter mais de 2 casas, ex.: 123,6232) — isso corrigia um falso "⚠️
+    // diferença de 1 centavo" pra uma citação CORRETA ("R$ 123,62") só porque o gabarito em si não
+    // vinha arredondado.
+    let nearestRoundedCents: number | null = null;
     let minDiff = Infinity;
     for (const a of allowedArr) {
-      const diff = Math.abs(a - n);
+      const roundedA = roundToCents(a);
+      const diff = Math.abs(roundedA - n);
       if (diff < minDiff) {
         minDiff = diff;
-        nearest = a;
+        nearestRoundedCents = roundedA;
       }
     }
-    if (nearest === null) continue;
+    if (nearestRoundedCents === null) continue;
+
+    if (decimalDigitCount(raw) > 2) {
+      const roundedN = roundToCents(n);
+      if (roundedN === nearestRoundedCents) {
+        tooManyDecimalsWarnings.push({ saidRaw: raw, said: n, correct: nearestRoundedCents });
+      } else {
+        tooManyDecimalsMismatches.push({ saidRaw: raw, said: n, correct: nearestRoundedCents });
+      }
+      continue;
+    }
+
     const isExact = minDiff < 1e-9;
 
     if (decimalDigitsAfterLastComma(raw) === 1) {
       if (isExact) missingCentZeroWarnings.push(n);
-      else roundedMismatches.push({ said: n, expected: nearest });
+      else roundedMismatches.push({ said: n, expected: nearestRoundedCents });
       continue;
     }
 
@@ -348,5 +411,20 @@ export function checkCitedMoneyCents(text: string, allowed: Set<number>): MoneyC
     else mismatches.push(n);
   }
 
-  return { mismatches, centWarnings, roundedMismatches, missingCentZeroWarnings };
+  return {
+    mismatches,
+    centWarnings,
+    roundedMismatches,
+    missingCentZeroWarnings,
+    tooManyDecimalsWarnings,
+    tooManyDecimalsMismatches,
+  };
+}
+
+// FASE IA-12 (item 3) — o verificador NUNCA corrige (o Laboratório mede o texto bruto, ver
+// council-core.ts: skipReasoningLeakFilter=true) — só avisa quando a resposta trouxe o marcador
+// "Resposta final:" (ver strip-reasoning-leak.ts), sinal de que a IA "pensou em voz alta" na
+// resposta.
+export function detectsReasoningLeakMarker(text: string): boolean {
+  return hasReasoningLeakMarker(text);
 }
