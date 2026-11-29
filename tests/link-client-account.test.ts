@@ -272,7 +272,7 @@ test("SEG-FIX-2: telefone canônico já vinculado a OUTRA conta nesta empresa �
   assert.ok(!JSON.stringify(entry).includes(PHONE), "log não pode conter o telefone");
 });
 
-test("SEG-FIX-2: corrida na criação (23505 no índice novo) — recupera a linha vencedora e vincula, em vez de falhar", async () => {
+test("SEG-FIX-2: corrida na criação (23505 no índice novo), vencedora SEM user_id — recupera a linha vencedora e vincula, em vez de falhar", async () => {
   const db = new FakeSupabaseAdmin({
     tables: {
       clients: [
@@ -341,6 +341,134 @@ test("SEG-FIX-2: corrida na criação (23505 no índice novo) — recupera a lin
     row?.user_id,
     "user-que-perdeu-a-corrida",
     "vincula a vencedora à sessão que perdeu a corrida de criação",
+  );
+});
+
+test("DEFEITO CORRIGIDO (revisão do PR #156): corrida na criação cuja vencedora já pertence a OUTRA conta — nunca devolve o cadastro de terceiro, erro genérico + audit_log, nenhuma linha tocada ou criada", async () => {
+  const db = new FakeSupabaseAdmin({
+    tables: {
+      clients: [
+        {
+          id: "client-vencedora-de-outra-conta",
+          owner_id: OWNER,
+          user_id: "user-dono-original",
+          full_name: "Cliente De Outra Conta",
+          phone: PHONE,
+          phone_canonical: PHONE_CANONICAL,
+          email: null,
+          birthday: null,
+          cpf: null,
+          created_at: "2026-11-29T10:00:00.001Z",
+        },
+      ],
+    },
+  });
+  // Mesma simulação de corrida dos outros testes: a busca inicial não achou
+  // nada (a outra requisição ainda não tinha comitado), o INSERT bate no
+  // índice novo, e só na recuperação a linha vencedora aparece — só que,
+  // aqui, ela já pertence a uma conta DIFERENTE da que perdeu a corrida.
+  db.tables.clients = [];
+  db.failNextInsertOn.clients = {
+    code: "23505",
+    message:
+      'duplicate key value violates unique constraint "clients_owner_phone_canonical_unique_idx"',
+  };
+  db.tables.clients.push({
+    id: "client-vencedora-de-outra-conta",
+    owner_id: OWNER,
+    user_id: "user-dono-original",
+    full_name: "Cliente De Outra Conta",
+    phone: PHONE,
+    phone_canonical: PHONE_CANONICAL,
+    email: null,
+    birthday: null,
+    cpf: null,
+    created_at: "2026-11-29T10:00:00.001Z",
+  });
+
+  await assert.rejects(
+    () =>
+      linkClientAccountCore(db as never, depsWithPhone(PHONE), "user-que-perdeu-a-corrida", {
+        owner_id: OWNER,
+        full_name: "Cliente Nova",
+        accepted_terms: true,
+      }),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      // Mesma mensagem genérica de sempre — nunca revela que o telefone já
+      // tem dono, nem quem é, nem que houve uma corrida.
+      assert.match(err.message, /Não foi possível concluir agora/);
+      assert.match(err.message, /L07/);
+      return true;
+    },
+  );
+  assert.equal(db.tables.clients.length, 1, "nunca cria uma segunda linha duplicada");
+  assert.equal(
+    db.tables.clients[0].user_id,
+    "user-dono-original",
+    "a linha da vencedora nunca é tocada/roubada pra outra conta",
+  );
+  const logs = db.tables.audit_log ?? [];
+  const entry = logs.find((l) => l.action === "client_link_phone_belongs_to_other_user");
+  assert.ok(entry, "deveria ter registrado em audit_log, mesmo descoberto na corrida");
+  assert.ok(!JSON.stringify(entry).includes(PHONE), "log não pode conter o telefone");
+});
+
+test("corrida na criação cuja vencedora já é a PRÓPRIA sessão (ex.: retry de rede) — devolve a mesma linha, idempotente, sem criar duplicata", async () => {
+  const db = new FakeSupabaseAdmin({
+    tables: {
+      clients: [
+        {
+          id: "client-vencedora-propria-sessao",
+          owner_id: OWNER,
+          user_id: "user-que-perdeu-a-corrida",
+          full_name: "Cliente Nova",
+          phone: PHONE,
+          phone_canonical: PHONE_CANONICAL,
+          email: null,
+          birthday: null,
+          cpf: null,
+          created_at: "2026-11-29T10:00:00.001Z",
+        },
+      ],
+    },
+  });
+  db.tables.clients = [];
+  db.failNextInsertOn.clients = {
+    code: "23505",
+    message:
+      'duplicate key value violates unique constraint "clients_owner_phone_canonical_unique_idx"',
+  };
+  db.tables.clients.push({
+    id: "client-vencedora-propria-sessao",
+    owner_id: OWNER,
+    user_id: "user-que-perdeu-a-corrida",
+    full_name: "Cliente Nova",
+    phone: PHONE,
+    phone_canonical: PHONE_CANONICAL,
+    email: null,
+    birthday: null,
+    cpf: null,
+    created_at: "2026-11-29T10:00:00.001Z",
+  });
+
+  const result = await linkClientAccountCore(
+    db as never,
+    depsWithPhone(PHONE),
+    "user-que-perdeu-a-corrida",
+    {
+      owner_id: OWNER,
+      full_name: "Cliente Nova",
+      accepted_terms: true,
+    },
+  );
+  assert.equal(result.created, false);
+  assert.equal(result.client.id, "client-vencedora-propria-sessao");
+  assert.equal(db.tables.clients.length, 1, "nunca cria uma segunda linha duplicada");
+  assert.equal(
+    db.tables.clients[0].user_id,
+    "user-que-perdeu-a-corrida",
+    "linha permanece vinculada à própria sessão, sem nenhuma mudança",
   );
 });
 

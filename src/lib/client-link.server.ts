@@ -265,7 +265,18 @@ export async function linkClientAccountCore(
         if (linkErr) failInternal("Falha ao vincular cliente após corrida de criação", linkErr);
         return { client: linked as ClientRow, created: false };
       }
-      return { client: won as ClientRow, created: false };
+      if (won.user_id === userId) {
+        return { client: won as ClientRow, created: false };
+      }
+      // A vencedora da corrida já pertence a OUTRA conta (não a quem perdeu
+      // a corrida de INSERT) — mesmo "nunca roubar" do ramo claimedByOther
+      // acima, só que descoberto um passo depois (a corrida só se revela no
+      // 23505). Nunca devolver essa linha pra esta sessão.
+      await logPhoneBelongsToOtherUser(supabaseAdmin, data.owner_id, 1, won.id);
+      failInternal(
+        "Telefone já vinculado a outra conta nesta empresa (corrida de criação)",
+        new Error("phone_canonical already claimed by a different user_id (race)"),
+      );
     }
     failInternal("Falha ao criar cadastro de cliente", createErr);
   }
