@@ -4,6 +4,7 @@
 // imports relativos aqui, mesmo padrão já usado pelos outros arquivos
 // *.server.ts testáveis deste projeto (ex.: central-reminder-scheduler.server.ts).
 import { LOGIN_STEP, failWithSupportCode } from "./login-support-code.server.ts";
+import { canonicalPhoneBR } from "./phone.ts";
 
 type SupabaseAdmin = Awaited<
   typeof import("../integrations/supabase/client.server")
@@ -69,7 +70,30 @@ async function logDuplicateClients(
   } as never);
 }
 
+/**
+ * FASE SEG-FIX-2 (S6-01): registra (sem telefone) que o telefone verificado
+ * já pertence, nesta empresa, a uma linha de `clients` vinculada a OUTRA
+ * conta — nunca "rouba" o cadastro pra esta sessão; só deixa rastro pra a
+ * dona investigar (pode ser um número reaproveitado por outra pessoa, ou um
+ * vínculo manual incorreto).
+ */
+async function logPhoneBelongsToOtherUser(
+  supabaseAdmin: SupabaseAdmin,
+  ownerId: string,
+  count: number,
+  existingClientId: string,
+): Promise<void> {
+  await supabaseAdmin.from("audit_log").insert({
+    owner_id: ownerId,
+    action: "client_link_phone_belongs_to_other_user",
+    resource: "client",
+    resource_id: existingClientId,
+    details: { count } as never,
+  } as never);
+}
+
 const CLIENT_COLUMNS = "id, owner_id, full_name, phone, email, birthday, cpf";
+const CLIENT_COLUMNS_WITH_USER = `${CLIENT_COLUMNS}, user_id`;
 
 /**
  * Vincula a cliente autenticada (telefone verificado via OTP) à sua linha em
@@ -87,6 +111,22 @@ const CLIENT_COLUMNS = "id, owner_id, full_name, phone, email, birthday, cpf";
  * decidir a limpeza depois. Critério determinístico: a linha MAIS ANTIGA é
  * a escolhida, por ser a que mais provavelmente corresponde ao primeiro
  * cadastro real.
+ *
+ * FASE SEG-FIX-2 (S6-01/S6-02, 29/11/2026): a busca por telefone deixou de
+ * comparar `phone` cru (igualdade de string — "+5511987654321" gravado
+ * manualmente pela dona nunca batia com "+551187654321" que o Auth devolve
+ * pra um número sem o 9º dígito, por exemplo) e passou a comparar
+ * `phone_canonical` (coluna gerada por public.normalize_phone_br, migration
+ * SEG-FIX-2) — a mesma pessoa em formatos diferentes agora sempre bate.
+ * Além disso, a busca deixou de filtrar só `user_id IS NULL`: agora busca
+ * TODAS as linhas com o mesmo telefone canônico nesta empresa e separa em
+ * duas situações — (a) linha(s) sem user_id (cadastro manual da
+ * profissional ainda não vinculado a uma conta do portal): vincula na mais
+ * antiga, como antes; (b) linha(s) já com user_id de OUTRA conta (nunca
+ * pode ser a própria userId, porque isso já teria retornado na busca
+ * por user_id acima): NUNCA rouba o cadastro — registra em audit_log (sem
+ * telefone) e devolve o mesmo erro genérico de sempre, sem criar uma
+ * segunda linha duplicada pra essa pessoa.
  */
 export async function linkClientAccountCore(
   supabaseAdmin: SupabaseAdmin,
@@ -98,6 +138,7 @@ export async function linkClientAccountCore(
   if (!phone) {
     throw new Error("Não foi possível confirmar o telefone da conta.");
   }
+  const canonicalPhone = canonicalPhoneBR(phone);
 
   const { data: byUserRows, error: byUserErr } = await supabaseAdmin
     .from("clients")
@@ -119,26 +160,29 @@ export async function linkClientAccountCore(
     return { client: byUserRows[0] as ClientRow, created: false };
   }
 
-  const { data: byPhoneRows, error: byPhoneErr } = await supabaseAdmin
+  const { data: byCanonicalRows, error: byCanonicalErr } = await supabaseAdmin
     .from("clients")
-    .select(CLIENT_COLUMNS)
+    .select(CLIENT_COLUMNS_WITH_USER)
     .eq("owner_id", data.owner_id)
-    .eq("phone", phone)
-    .is("user_id", null)
+    .eq("phone_canonical", canonicalPhone)
     .order("created_at", { ascending: true });
-  if (byPhoneErr) failInternal("Falha ao buscar cliente órfã pelo telefone", byPhoneErr);
+  if (byCanonicalErr) failInternal("Falha ao buscar cliente pelo telefone", byCanonicalErr);
 
-  if (byPhoneRows && byPhoneRows.length > 0) {
-    if (byPhoneRows.length > 1) {
+  const rows = (byCanonicalRows ?? []) as Array<ClientRow & { user_id: string | null }>;
+  const unclaimed = rows.filter((r) => !r.user_id);
+  const claimedByOther = rows.filter((r) => r.user_id);
+
+  if (unclaimed.length > 0) {
+    if (unclaimed.length > 1) {
       await logDuplicateClients(
         supabaseAdmin,
         data.owner_id,
         "orfa_mesmo_telefone",
-        byPhoneRows.length,
-        byPhoneRows[0].id,
+        unclaimed.length,
+        unclaimed[0].id,
       );
     }
-    const chosen = byPhoneRows[0];
+    const chosen = unclaimed[0];
     const { data: updated, error } = await supabaseAdmin
       .from("clients")
       .update({ user_id: userId })
@@ -147,6 +191,19 @@ export async function linkClientAccountCore(
       .single();
     if (error) failInternal("Falha ao vincular cliente órfã existente", error);
     return { client: updated as ClientRow, created: false };
+  }
+
+  if (claimedByOther.length > 0) {
+    await logPhoneBelongsToOtherUser(
+      supabaseAdmin,
+      data.owner_id,
+      claimedByOther.length,
+      claimedByOther[0].id,
+    );
+    failInternal(
+      "Telefone já vinculado a outra conta nesta empresa",
+      new Error("phone_canonical already claimed by a different user_id"),
+    );
   }
 
   if (!data.full_name) {
@@ -171,8 +228,46 @@ export async function linkClientAccountCore(
       how_found: data.how_found || null,
       terms_accepted_at: new Date().toISOString(),
     })
-    .select("id, owner_id, full_name, phone, email, birthday, cpf")
+    .select(CLIENT_COLUMNS)
     .single();
-  if (createErr) failInternal("Falha ao criar cadastro de cliente", createErr);
+  if (createErr) {
+    // Corrida (FASE SEG-FIX-2): duas requisições quase simultâneas pro MESMO
+    // telefone verificado (double-tap, retry de rede) podem ambas chegar
+    // até aqui — só uma ganha a corrida de INSERT, a outra bate no índice
+    // novo (clients_owner_phone_canonical_unique_idx). Não é um erro de
+    // verdade pra quem perdeu a corrida: é a MESMA cliente, criada pela
+    // outra requisição um instante antes. Busca a linha vencedora e segue
+    // de forma idempotente (garantindo o vínculo, se por algum motivo ainda
+    // não tiver) em vez de devolver erro pra quem só clicou "continuar" uma
+    // vez.
+    if (
+      createErr.code === "23505" &&
+      createErr.message.includes("clients_owner_phone_canonical_unique_idx")
+    ) {
+      const { data: winner, error: winnerErr } = await supabaseAdmin
+        .from("clients")
+        .select(CLIENT_COLUMNS_WITH_USER)
+        .eq("owner_id", data.owner_id)
+        .eq("phone_canonical", canonicalPhone)
+        .order("created_at", { ascending: true })
+        .limit(1)
+        .maybeSingle();
+      if (winnerErr || !winner)
+        failInternal("Falha ao recuperar cliente após corrida de criação", createErr);
+      const won = winner as ClientRow & { user_id: string | null };
+      if (!won.user_id) {
+        const { data: linked, error: linkErr } = await supabaseAdmin
+          .from("clients")
+          .update({ user_id: userId })
+          .eq("id", won.id)
+          .select(CLIENT_COLUMNS)
+          .single();
+        if (linkErr) failInternal("Falha ao vincular cliente após corrida de criação", linkErr);
+        return { client: linked as ClientRow, created: false };
+      }
+      return { client: won as ClientRow, created: false };
+    }
+    failInternal("Falha ao criar cadastro de cliente", createErr);
+  }
   return { client: created as ClientRow, created: true };
 }

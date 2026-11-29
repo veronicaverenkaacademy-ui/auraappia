@@ -4,6 +4,7 @@
 // aqui, mesmo padrão já usado pelos outros arquivos *.server.ts testáveis
 // deste projeto (ex.: central-reminder-scheduler.server.ts).
 import { LOGIN_STEP, failWithSupportCode } from "./login-support-code.server.ts";
+import { canonicalPhoneBR } from "./phone.ts";
 
 export const WRONG_CODE_MSG = "Código incorreto. Verifique e tente novamente.";
 export const EXPIRED_MSG = "Este código expirou. Solicite um novo código.";
@@ -125,11 +126,19 @@ export async function verifyClientOtpCore(
     // empresa via clients.user_id), reaproveita; senão cria — ou, se o
     // telefone já tiver conta solta (órfã, item 1.2 da FASE G6.2-F), também
     // reaproveita, nunca uma conta de equipe/dona.
+    //
+    // FASE SEG-FIX-2 (S6-01): compara por phone_canonical (coluna gerada,
+    // public.normalize_phone_br), não por igualdade crua de `phone` — duas
+    // empresas podem ter gravado o mesmo telefone em formatos diferentes
+    // (com/sem o 9º dígito, com/sem +55) e ainda assim serem a MESMA pessoa
+    // que já tem conta no portal; comparar a string crua deixava passar
+    // criar uma segunda conta auth.users pro mesmo número.
     let userId: string;
+    const canonicalPhone = canonicalPhoneBR(phone);
     const { data: existing, error: existingErr } = await supabaseAdmin
       .from("clients")
       .select("user_id")
-      .eq("phone", phone)
+      .eq("phone_canonical", canonicalPhone)
       .not("user_id", "is", null)
       .limit(1)
       .maybeSingle();
