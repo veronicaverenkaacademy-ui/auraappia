@@ -569,7 +569,6 @@ function DnaTab({ ins }: { ins: Insights }) {
     { label: "Melhor dia/horário", value: `${bestDay} · ${bestHour}` },
     { label: "Chance de cancelamento", value: ins.churnRisk === "Alta" ? "Alta" : ins.churnRisk === "Média" ? "Média" : "Baixa", cls: ins.churnRisk === "Alta" ? "text-destructive" : ins.churnRisk === "Média" ? "text-amber-600" : "text-emerald-600" },
     { label: "Sensibilidade a promoções", value: "Baixa", cls: "text-emerald-600" },
-    { label: "Resposta média no WhatsApp", value: "12 min" },
     { label: "Lifetime Value estimado", value: `R$ ${ins.ltvEstimated.toLocaleString("pt-BR")}` },
     { label: "Risco de abandono", value: ins.churnRisk, cls: ins.churnRisk === "Alta" ? "text-destructive" : ins.churnRisk === "Média" ? "text-amber-600" : "text-emerald-600" },
     { label: "Potencial de indicação", value: "Alto", cls: "text-emerald-600" },

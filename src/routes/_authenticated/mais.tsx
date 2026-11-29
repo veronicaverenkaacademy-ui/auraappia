@@ -18,17 +18,14 @@ import {
   FileText,
   Settings,
   HelpCircle,
-  MessageCircle,
   LineChart,
   Wand2,
   UsersRound,
   User,
-  LayoutDashboard,
   Building2,
   Palette,
   Shield,
   Lock,
-  Plug,
   Bell,
   CreditCard,
   Database,
@@ -101,13 +98,6 @@ const items: Item[] = [
     desc: "Automações e jornadas",
     roles: ["admin"],
   },
-  {
-    to: "/whatsapp",
-    label: "WhatsApp",
-    icon: MessageCircle,
-    desc: "Mensagens e templates",
-    roles: ["admin"],
-  },
   { to: "/bi", label: "BI", icon: LineChart, desc: "Indicadores e previsões", roles: ["admin"] },
   {
     to: "/aura-ia",
@@ -163,13 +153,6 @@ const items: Item[] = [
 // já vive em /equipe/permissoes, uma tela separada).
 const settingsItems: Item[] = [
   {
-    to: "/governanca",
-    label: "Centro de Governança",
-    icon: LayoutDashboard,
-    desc: "Health Score e recomendações",
-    roles: ["admin"],
-  },
-  {
     to: "/empresa",
     label: "Empresa",
     icon: Building2,
@@ -202,13 +185,6 @@ const settingsItems: Item[] = [
     label: "Segurança",
     icon: Lock,
     desc: "Proteção, sessões e autenticação",
-    roles: ["admin"],
-  },
-  {
-    to: "/integracoes",
-    label: "Integrações",
-    icon: Plug,
-    desc: "Conexões e sistemas integrados",
     roles: ["admin"],
   },
   {

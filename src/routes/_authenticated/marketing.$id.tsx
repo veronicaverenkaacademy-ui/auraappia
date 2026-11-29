@@ -518,7 +518,7 @@ function AutomationDetail() {
               )}
               <button
                 disabled
-                title="Disponível após a conexão do WhatsApp (Fase 3)"
+                title="Envio de teste manual ainda não disponível — os lembretes já saem pelo número da AURA"
                 className="inline-flex items-center gap-2 h-10 px-4 rounded-xl bg-secondary text-sm font-medium text-muted-foreground cursor-not-allowed"
               >
                 <Send className="w-3.5 h-3.5" /> Enviar teste

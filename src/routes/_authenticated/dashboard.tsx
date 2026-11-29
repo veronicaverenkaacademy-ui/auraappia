@@ -272,7 +272,6 @@ function Dashboard() {
                 {formatBRL(todayTotal)}
               </div>
               <div className="text-xs text-muted-foreground mt-0.5">previsto</div>
-              <MiniLine className="mt-3" />
               <div className="mt-3 flex items-baseline gap-3 text-xs">
                 <span className="text-success font-medium tabular-nums">
                   {formatBRL(todayReceived)}
@@ -312,7 +311,6 @@ function Dashboard() {
               ) : (
                 <div className="text-xs text-muted-foreground mt-1">acumulado</div>
               )}
-              <BarsMini className="mt-3" />
               <div className="mt-3 flex justify-between text-[11px]">
                 <div>
                   <div className="text-muted-foreground">Meta</div>
@@ -421,8 +419,6 @@ function Dashboard() {
         {/* Mensagens pendentes */}
         <SubCard icon={MessageCircle} label="Mensagens" className="col-span-2 lg:col-span-1">
           <RowLine dot="mute" label="Confirmações" value={pending} />
-          <RowLine dot="mute" label="Avaliações" value={0} />
-          <RowLine dot="mute" label="WhatsApp" value={0} />
           <FooterLink to="/mais">Ver mensagens</FooterLink>
         </SubCard>
       </section>
@@ -711,30 +707,6 @@ function Gauge({ value }: { value: number }) {
       <div className="absolute inset-0 flex items-center justify-center text-[11px] font-medium tabular-nums">
         {value}%
       </div>
-    </div>
-  );
-}
-
-function MiniLine({ className }: { className?: string }) {
-  const w = 160, h = 34, pts = [8, 14, 12, 18, 16, 22, 20, 26, 24, 22, 28, 30];
-  const step = w / (pts.length - 1);
-  const max = Math.max(...pts), min = Math.min(...pts);
-  const y = (v: number) => h - ((v - min) / (max - min || 1)) * (h - 6) - 3;
-  const d = pts.map((p, i) => `${i === 0 ? "M" : "L"} ${i * step} ${y(p)}`).join(" ");
-  return (
-    <svg viewBox={`0 0 ${w} ${h}`} className={cn("w-full text-primary/70", className)} preserveAspectRatio="none">
-      <path d={d} fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round" strokeLinejoin="round" />
-    </svg>
-  );
-}
-
-function BarsMini({ className }: { className?: string }) {
-  const bars = [8, 12, 10, 16, 14, 20, 18, 24, 22, 26, 24, 28];
-  return (
-    <div className={cn("flex items-end gap-1 h-8", className)}>
-      {bars.map((v, i) => (
-        <div key={i} className="flex-1 rounded-sm bg-primary/70" style={{ height: `${(v / 28) * 100}%` }} />
-      ))}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useParams } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect, useParams } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import {
@@ -8,7 +8,11 @@ import {
 import { ArrowLeft, ChevronRight, Check, CheckCheck, Clock3, AlertTriangle } from "lucide-react";
 import { cn } from "@/lib/utils";
 
+// FASE LIMPEZA-1: ver comentário em whatsapp.tsx.
 export const Route = createFileRoute("/_authenticated/whatsapp/$id")({
+  beforeLoad: () => {
+    throw redirect({ to: "/mais" });
+  },
   component: WhatsAppConversation,
 });
 
