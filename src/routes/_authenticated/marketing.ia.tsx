@@ -12,7 +12,7 @@ const SUGGESTED_PROMPTS = [
   "Crie uma campanha de Dia das Mães",
   "Quais automações têm melhor ROI?",
   "Reajuste as mensagens de reativação",
-  "Quando o WhatsApp estiver conectado, quero enviar um teste do lembrete 24h",
+  "Quero enviar um teste do lembrete 24h",
 ];
 
 function MarketingAI() {
@@ -49,7 +49,7 @@ function MarketingAI() {
           {insight && !insight.hasHistory && (
             <div className="mt-4 flex items-center gap-2 text-xs text-background/60">
               <Clock3 className="w-3.5 h-3.5" />
-              Ainda sem histórico de envio real — isso muda assim que o WhatsApp estiver conectado (Fase 3).
+              Os lembretes já são enviados pelo número da AURA — esse histórico ainda não reflete esses envios (em breve).
             </div>
           )}
           <div className="mt-4 flex flex-wrap gap-2">

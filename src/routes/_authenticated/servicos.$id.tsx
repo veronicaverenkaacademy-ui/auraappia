@@ -30,7 +30,6 @@ import {
   MessageCircle,
   Bell,
   Star,
-  Pencil,
   Trash2,
 } from "lucide-react";
 import {
@@ -980,6 +979,9 @@ function MarketingTab({ service, returnDays }: { service: Service; returnDays: n
 
       <div>
         <SectionTitle>Mensagens automáticas</SectionTitle>
+        <p className="text-[11px] text-muted-foreground mb-2.5">
+          Exemplos de mensagem — não editáveis aqui.
+        </p>
         <div className="space-y-2.5">
           {messages.map((m) => (
             <div key={m.key} className="rounded-2xl bg-card border border-border/50 p-4">
@@ -988,9 +990,6 @@ function MarketingTab({ service, returnDays }: { service: Service; returnDays: n
                   {m.icon}
                 </div>
                 <div className="text-sm font-medium">{m.title}</div>
-                <button className="ml-auto text-xs text-muted-foreground hover:text-foreground inline-flex items-center gap-1">
-                  <Pencil className="w-3 h-3" /> editar
-                </button>
               </div>
               <p className="text-sm text-muted-foreground leading-relaxed">{m.body}</p>
             </div>

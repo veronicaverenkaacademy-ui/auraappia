@@ -1,4 +1,4 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useState } from "react";
 import { aiCapabilities } from "@/lib/whatsapp";
 import { WhatsAppConnectionCard } from "@/components/whatsapp-connection-card";
@@ -6,7 +6,13 @@ import { Sparkles, ArrowUpRight } from "lucide-react";
 import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
 
+// FASE LIMPEZA-1: ver comentário em whatsapp.tsx. A "Recepcionista IA" era
+// 100% maquete de frontend (src/lib/whatsapp.ts já dizia isso no próprio
+// comentário) — sai do app junto com a conexão individual.
 export const Route = createFileRoute("/_authenticated/whatsapp/config")({
+  beforeLoad: () => {
+    throw redirect({ to: "/mais" });
+  },
   component: WhatsAppConfig,
 });
 

@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
@@ -45,7 +45,12 @@ const CONNECTION_TONE: Record<WhatsAppConnectionStatus, string> = {
   error: "text-rose-600 dark:text-rose-400",
 };
 
+// FASE LIMPEZA-1: ver comentário em whatsapp.tsx — Central de Conversas e
+// Recepcionista IA saíram do app, sem apagar o arquivo (reversível).
 export const Route = createFileRoute("/_authenticated/whatsapp/")({
+  beforeLoad: () => {
+    throw redirect({ to: "/mais" });
+  },
   component: WhatsAppInbox,
 });
 

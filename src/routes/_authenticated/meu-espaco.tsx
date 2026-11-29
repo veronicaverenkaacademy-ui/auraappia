@@ -5,7 +5,6 @@ import { toast } from "sonner";
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
-import { Progress } from "@/components/ui/progress";
 import { useSelfMember } from "@/hooks/use-role";
 import { useStaffPermissions } from "@/hooks/use-staff-permissions";
 import { initials } from "@/lib/clients";
@@ -70,7 +69,6 @@ function MeuEspaco() {
   // próxima PR (seleção de profissional dentro do fluxo de agendamento da empresa).
   const link = companySlug ? `${window.location.origin}/l/${companySlug}` : "";
   const dayGoal = Number(me.monthly_goal) / 22;
-  const dayProgress = 62; // mock — plug em BI real depois
 
   return (
     <AppShell title="Meu Espaço">
@@ -90,8 +88,9 @@ function MeuEspaco() {
         <div className="grid gap-4 md:grid-cols-2">
           <Card icon={<Target className="w-4 h-4" />} title="Meta do dia">
             <div className="text-2xl font-display">R$ {dayGoal.toFixed(0)}</div>
-            <Progress value={dayProgress} className="mt-3 h-2" />
-            <div className="text-xs text-muted-foreground mt-2">{dayProgress}% concluído</div>
+            <div className="text-xs text-muted-foreground mt-2">
+              Acompanhamento em tempo real — em breve.
+            </div>
           </Card>
           <Card icon={<Calendar className="w-4 h-4" />} title="Próximos atendimentos">
             <Link to="/agenda" className="text-sm text-primary underline underline-offset-4">

@@ -1,7 +1,18 @@
-import { createFileRoute, Link, Outlet, useRouterState } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, redirect, useRouterState } from "@tanstack/react-router";
 import { AppShell } from "@/components/app-shell";
 
+// FASE LIMPEZA-1 (somente interface): a conexão individual de WhatsApp e a
+// Recepcionista IA saíram do app (ver levantamento WA-1/WA-1b) — nenhuma
+// profissional jamais conectou um WhatsApp individual. Esta rota (e as
+// filhas /whatsapp/index, /whatsapp/$id, /whatsapp/config) ficam
+// inalcançáveis via beforeLoad, sem apagar nada do arquivo nem do
+// componente — reversível revertendo este commit. Os lembretes de verdade
+// continuam saindo pelo número central da AURA (src/lib/whatsapp/central-*),
+// não tocado nesta fase.
 export const Route = createFileRoute("/_authenticated/whatsapp")({
+  beforeLoad: () => {
+    throw redirect({ to: "/mais" });
+  },
   head: () => ({
     meta: [
       { title: "WhatsApp — AURA IA" },

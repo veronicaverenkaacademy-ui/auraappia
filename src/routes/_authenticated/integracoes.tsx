@@ -1,11 +1,19 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect } from "@tanstack/react-router";
 import { AlertTriangle, ChevronLeft, Plug, Wifi } from "lucide-react";
 import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { PanelHeader, Card } from "@/components/settings-ui";
 import { cn } from "@/lib/utils";
 
+// FASE LIMPEZA-1 (somente interface): página inteira é uma lista estática
+// (array `integrations` abaixo, sem nenhuma consulta real a nenhum
+// sistema) — inclusive os status de Stripe/Google Calendar/Mercado
+// Pago/Meta Ads, não só o de WhatsApp. Escondemos o acesso em vez de
+// remendar; componente fica intacto, só inalcançável.
 export const Route = createFileRoute("/_authenticated/integracoes")({
+  beforeLoad: () => {
+    throw redirect({ to: "/mais" });
+  },
   head: () => ({
     meta: [
       { title: "Integrações — AURA" },

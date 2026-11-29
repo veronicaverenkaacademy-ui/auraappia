@@ -1,4 +1,4 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link, redirect, useNavigate } from "@tanstack/react-router";
 import { useMemo } from "react";
 import {
   AlertTriangle, ChevronLeft, ChevronRight, CheckCircle2, Circle, HardDrive, Lock,
@@ -12,7 +12,17 @@ import { Card } from "@/components/settings-ui";
 import { cn } from "@/lib/utils";
 import { useControlCenter, computeHealth, ONBOARDING_STEPS } from "@/lib/control-center";
 
+// FASE LIMPEZA-1 (somente interface): esta página inteira é uma maquete —
+// "score"/"checks"/onboarding vêm só de localStorage (ver
+// src/lib/control-center.ts), nunca do backend real, e o card de WhatsApp em
+// computeHealth() já era um status fixo hardcoded ("2 desconectadas"),
+// incondicional. Como a página inteira é simulada (não é só o pedaço de
+// WhatsApp), escondemos o acesso em vez de remendar pedaço por pedaço —
+// componente e control-center.ts ficam intactos, só inalcançáveis.
 export const Route = createFileRoute("/_authenticated/governanca")({
+  beforeLoad: () => {
+    throw redirect({ to: "/mais" });
+  },
   head: () => ({
     meta: [
       { title: "Centro de Governança — AURA" },
