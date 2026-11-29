@@ -17,10 +17,15 @@ import {
   TEAM_ACCOUNT_MSG,
   type VerifyClientOtpDeps,
 } from "../src/lib/verify-client-otp.server.ts";
+import { canonicalPhoneBR } from "../src/lib/phone.ts";
 import { FakeSupabaseAdmin } from "./helpers/fake-supabase.ts";
 
 const PHONE = "+5511999990064";
 const OUTRO_PHONE = "+5511999991234";
+// FASE SEG-FIX-2: PHONE já está em formato canônico — canonicalPhoneBR(PHONE)
+// === PHONE aqui, mas calculado de verdade (não repetido) pra nunca
+// dessincronizar se PHONE mudar.
+const PHONE_CANONICAL = canonicalPhoneBR(PHONE);
 const NOW = new Date("2026-11-08T20:11:41.000Z");
 
 function seedOtpRow(overrides: Record<string, unknown> = {}) {
@@ -75,7 +80,15 @@ test("usuário de autenticação EXISTENTE (já vinculado via clients.user_id): 
   const db = new FakeSupabaseAdmin({
     tables: {
       client_otp_codes: [seedOtpRow()],
-      clients: [{ id: "c1", owner_id: "o1", user_id: "user-existente", phone: PHONE }],
+      clients: [
+        {
+          id: "c1",
+          owner_id: "o1",
+          user_id: "user-existente",
+          phone: PHONE,
+          phone_canonical: PHONE_CANONICAL,
+        },
+      ],
     },
   });
   let createAuthUserCalled = false;
@@ -90,6 +103,42 @@ test("usuário de autenticação EXISTENTE (já vinculado via clients.user_id): 
     createAuthUserCalled,
     false,
     "não deveria criar usuário novo quando já existe um vinculado",
+  );
+  assert.equal(result.access_token, "token-de-teste");
+});
+
+test("SEG-FIX-2: usuário já vinculado via clients.user_id com phone_canonical em formato DIFERENTE do que o OTP confirmou — reaproveita mesmo assim", async () => {
+  // Linha de clients gravada com o telefone em outro formato (sem o 9º
+  // dígito) — mas o canônico é o mesmo. Comparar por igualdade crua de
+  // `phone` (como era antes desta fase) nunca bateria aqui.
+  const oldFormatPhone = "+551199990064";
+  assert.equal(canonicalPhoneBR(oldFormatPhone), PHONE_CANONICAL, "sanity: mesmo canônico");
+  const db = new FakeSupabaseAdmin({
+    tables: {
+      client_otp_codes: [seedOtpRow()],
+      clients: [
+        {
+          id: "c1",
+          owner_id: "o1",
+          user_id: "user-existente",
+          phone: oldFormatPhone,
+          phone_canonical: canonicalPhoneBR(oldFormatPhone),
+        },
+      ],
+    },
+  });
+  let createAuthUserCalled = false;
+  const deps = baseDeps({
+    createAuthUser: async () => {
+      createAuthUserCalled = true;
+      return { ok: true, userId: "nao-deveria" };
+    },
+  });
+  const result = await verifyClientOtpCore(db as never, deps, PHONE, "123456", NOW);
+  assert.equal(
+    createAuthUserCalled,
+    false,
+    "deveria ter reaproveitado o usuário existente pelo canônico, não criado outro",
   );
   assert.equal(result.access_token, "token-de-teste");
 });

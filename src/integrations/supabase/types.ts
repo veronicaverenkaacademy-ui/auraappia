@@ -722,6 +722,7 @@ export type Database = {
           notes: string | null
           owner_id: string
           phone: string | null
+          phone_canonical: string | null
           tags: string[]
           terms_accepted_at: string | null
           updated_at: string

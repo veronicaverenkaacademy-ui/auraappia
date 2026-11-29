@@ -1,4 +1,5 @@
 import { supabase } from "@/integrations/supabase/client";
+import { canonicalPhoneBR } from "@/lib/phone";
 
 export type Client = {
   id: string;
@@ -12,6 +13,24 @@ export type Client = {
   created_at: string;
   updated_at: string;
 };
+
+const PHONE_UNIQUE_INDEX = "clients_owner_phone_canonical_unique_idx";
+
+// FASE SEG-FIX-2 (S6-01): nome legível pro erro de telefone duplicado — lê
+// pelo cliente comum (escopado por RLS, clients_own_all) pra nunca vazar o
+// nome de uma cliente de outro estúdio, mesmo em teoria (o índice novo é
+// por owner_id, então o conflito só pode ser dentro do próprio estúdio de
+// quem está salvando, mas a consulta nunca depende disso por acidente).
+async function findConflictingClientName(
+  phone: string,
+  excludeId: string | undefined,
+): Promise<string | null> {
+  const canonical = canonicalPhoneBR(phone);
+  let query = supabase.from("clients").select("full_name").eq("phone_canonical", canonical);
+  if (excludeId) query = query.neq("id", excludeId);
+  const { data } = await query.limit(1).maybeSingle();
+  return (data as { full_name: string } | null)?.full_name ?? null;
+}
 
 export type Anamnesis = {
   client_id: string;
@@ -99,7 +118,24 @@ export async function upsertClient(input: Partial<Client> & { full_name: string 
   const user = await requireUser("upsertClient");
   const payload = { ...input, owner_id: user.id };
   const { data, error } = await supabase.from("clients").upsert(payload).select().single();
-  if (error) throw error;
+  if (error) {
+    // FASE SEG-FIX-2 (S6-01): o índice novo (owner_id, phone_canonical)
+    // trava telefone duplicado no mesmo estúdio — devolve uma mensagem em
+    // português dizendo quem já está cadastrada com esse telefone, em vez
+    // do erro cru do Postgres ("duplicate key value violates unique
+    // constraint..."). Qualquer outro 23505 (ex.: corrida improvável na própria
+    // chave primária) ou qualquer outro código de erro segue cru, como já
+    // acontecia antes desta fase.
+    if (error.code === "23505" && error.message.includes(PHONE_UNIQUE_INDEX) && payload.phone) {
+      const name = await findConflictingClientName(payload.phone, input.id);
+      throw new Error(
+        name
+          ? `Já existe uma cliente com este telefone neste estúdio: ${name}. Abra o cadastro dela.`
+          : "Já existe uma cliente com este telefone neste estúdio. Abra o cadastro dela.",
+      );
+    }
+    throw error;
+  }
   return data as Client;
 }
 

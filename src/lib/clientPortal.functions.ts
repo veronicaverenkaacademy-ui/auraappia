@@ -51,7 +51,20 @@ const UpdateProfileInput = z.object({
   cpf: z.string().trim().max(20).optional().or(z.literal("")),
 });
 
-/** Edição dos próprios dados pela cliente, na tela Minha Conta. */
+/**
+ * Edição dos próprios dados pela cliente, na tela Minha Conta. Nunca edita
+ * telefone (UpdateProfileInput não tem esse campo) — o telefone é a própria
+ * identidade verificada por OTP, trocar ele aqui abriria uma forma de uma
+ * cliente "assumir" o lugar de outra; mudar de número exige um novo login
+ * por OTP, fora desta tela.
+ *
+ * FASE SEG-FIX-2 (item 3d): `.single()` trocado por `.maybeSingle()` —
+ * 0 linhas (owner_id/user_id sem cadastro correspondente, ex.: sessão do
+ * portal de uma empresa onde esta cliente nunca virou cadastro) é um
+ * resultado possível e esperado, não um erro técnico; antes disso lançava a
+ * mensagem crua do PostgREST ("JSON object requested, multiple (or no) rows
+ * returned") direto pro toast.
+ */
 export const updateMyClientProfile = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .inputValidator((raw) => UpdateProfileInput.parse(raw))
@@ -69,8 +82,14 @@ export const updateMyClientProfile = createServerFn({ method: "POST" })
       .eq("owner_id", data.owner_id)
       .eq("user_id", context.userId)
       .select("id, full_name, email, birthday, cpf")
-      .single();
-    if (error) throw new Error(error.message);
+      .maybeSingle();
+    if (error) {
+      console.error("[updateMyClientProfile] Falha ao atualizar perfil", error);
+      throw new Error("Não foi possível salvar agora. Tente de novo em instantes.");
+    }
+    if (!updated) {
+      throw new Error("Não encontramos seu cadastro neste estúdio.");
+    }
     return { client: updated };
   });
 
