@@ -571,6 +571,62 @@ export type Database = {
           },
         ]
       }
+      client_consents: {
+        Row: {
+          choice: string
+          client_id: string
+          collected_by_user_id: string | null
+          consent_type: string
+          created_at: string
+          document_key: string
+          document_version: string
+          evidence_ip: string | null
+          evidence_user_agent: string | null
+          id: string
+          owner_id: string
+          signer_name: string | null
+          source: string
+        }
+        Insert: {
+          choice: string
+          client_id: string
+          collected_by_user_id?: string | null
+          consent_type: string
+          created_at?: string
+          document_key: string
+          document_version: string
+          evidence_ip?: string | null
+          evidence_user_agent?: string | null
+          id?: string
+          owner_id: string
+          signer_name?: string | null
+          source: string
+        }
+        Update: {
+          choice?: string
+          client_id?: string
+          collected_by_user_id?: string | null
+          consent_type?: string
+          created_at?: string
+          document_key?: string
+          document_version?: string
+          evidence_ip?: string | null
+          evidence_user_agent?: string | null
+          id?: string
+          owner_id?: string
+          signer_name?: string | null
+          source?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_consents_client_id_fkey"
+            columns: ["client_id"]
+            isOneToOne: false
+            referencedRelation: "clients"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       client_otp_codes: {
         Row: {
           attempts: number
@@ -3024,7 +3080,14 @@ export type Database = {
           isSetofReturn: true
         }
       }
+      cleanup_old_client_otp_codes: {
+        Args: { p_batch_limit?: number }
+        Returns: number
+      }
+      client_erasure_plan: { Args: { _user_id: string }; Returns: Json }
       current_team_member_id: { Args: { _owner_id: string }; Returns: string }
+      erase_client_data: { Args: { _user_id: string }; Returns: Json }
+      erase_owner_data: { Args: { _owner_id: string }; Returns: Json }
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"]
@@ -3037,6 +3100,7 @@ export type Database = {
         Args: { _action: string; _owner_id: string }
         Returns: boolean
       }
+      owner_erasure_plan: { Args: { _owner_id: string }; Returns: Json }
       portal_contrast_ratio: {
         Args: { p_hex_a: string; p_hex_b: string }
         Returns: number
@@ -3060,6 +3124,10 @@ export type Database = {
       portal_validate_owned_path: {
         Args: { p_media_key: string; p_path: string }
         Returns: string
+      }
+      purge_client_consent_pii: {
+        Args: { _client_id: string }
+        Returns: number
       }
       reactivate_cancelled_appointment: {
         Args: { p_appointment_id: string }
