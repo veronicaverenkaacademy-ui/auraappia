@@ -19,6 +19,14 @@ import { SYSTEM_TEMPLATES, META_STATUS_LABEL } from "@/lib/marketing/system-temp
 import { tokenizeMessagePreview } from "@/lib/marketing/message-preview";
 import { normalizeAutomationName, nameLength } from "@/lib/marketing/automation-naming";
 import {
+  getReminderStats,
+  REMINDER_TEMPLATE_LABEL,
+  REMINDER_SKIP_CATEGORIES,
+  REMINDER_SKIP_CATEGORY_LABEL,
+  type ReminderPanelStats,
+  type ReminderTemplateKey,
+} from "@/lib/reminders-panel.functions";
+import {
   ChevronLeft,
   Send,
   Copy,
@@ -102,6 +110,23 @@ function AutomationDetail() {
   const [googleUrlInput, setGoogleUrlInput] = useState("");
   const [googleUrlSaving, setGoogleUrlSaving] = useState(false);
   const [googleUrlError, setGoogleUrlError] = useState("");
+
+  // FASE WA-2: lembrete_24h/lembrete_2h são as únicas automações que de fato
+  // enviam pelo caminho central — painel estendido (falhas por motivo,
+  // próximo envio, opt-out) só carregado pra elas, só na aba Estatísticas.
+  const isReminderAutomation =
+    a?.template_key === "lembrete_24h" || a?.template_key === "lembrete_2h";
+  const fetchReminderStats = useServerFn(getReminderStats);
+  const {
+    data: reminderStats,
+    isLoading: reminderStatsLoading,
+    isError: reminderStatsError,
+    refetch: refetchReminderStats,
+  } = useQuery({
+    queryKey: ["marketing-reminder-stats"],
+    queryFn: () => fetchReminderStats(),
+    enabled: isReminderAutomation && tab === "estatisticas",
+  });
 
   useEffect(() => {
     if (!a) return;
@@ -656,8 +681,17 @@ function AutomationDetail() {
       )}
 
       {tab === "estatisticas" && (
-        <div className="mt-6">
+        <div className="mt-6 space-y-6">
           <StatsPanel state={a.state} metrics={a.metrics} />
+          {isReminderAutomation && (
+            <ReminderExtendedPanel
+              templateKey={a.template_key as ReminderTemplateKey}
+              stats={reminderStats}
+              isLoading={reminderStatsLoading}
+              isError={reminderStatsError}
+              onRetry={() => refetchReminderStats()}
+            />
+          )}
         </div>
       )}
 
@@ -791,12 +825,18 @@ function StateStrip({
   return (
     <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
       <MiniStat label="Enviadas" value={String(metrics.sentCount)} />
-      <MiniStat label="Entrega" value={`${metrics.deliveryRate}%`} />
+      <MiniStat
+        label="Entrega"
+        value={metrics.deliveryRate != null ? `${metrics.deliveryRate}%` : "—"}
+      />
       <MiniStat
         label="Última"
         value={metrics.lastSendAt ? new Date(metrics.lastSendAt).toLocaleDateString("pt-BR") : "—"}
       />
-      <MiniStat label="Resposta" value={`${metrics.responseRate}%`} />
+      <MiniStat
+        label="Resposta"
+        value={metrics.responseRate != null ? `${metrics.responseRate}%` : "—"}
+      />
     </div>
   );
 }
@@ -841,14 +881,19 @@ function StatsPanel({
       <StatBig
         icon={BarChart3}
         label="Entregues"
-        value={`${metrics.deliveryRate}%`}
+        value={metrics.deliveryRate != null ? `${metrics.deliveryRate}%` : "—"}
         tone="positive"
       />
-      <StatBig icon={BarChart3} label="Lidas" value={`${metrics.readRate}%`} tone="positive" />
+      <StatBig
+        icon={BarChart3}
+        label="Lidas"
+        value={metrics.readRate != null ? `${metrics.readRate}%` : "—"}
+        tone="positive"
+      />
       <StatBig
         icon={BarChart3}
         label="Respondidas"
-        value={`${metrics.responseRate}%`}
+        value={metrics.responseRate != null ? `${metrics.responseRate}%` : "—"}
         tone="positive"
       />
       <StatBig
@@ -863,6 +908,109 @@ function StatsPanel({
 
 function currency(v: number) {
   return v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+
+/**
+ * FASE WA-2: só aparece pra lembrete_24h/lembrete_2h — as únicas automações
+ * que de fato são enviadas pelo caminho central. Números vêm de
+ * getReminderStats (notification_jobs/whatsapp_messages, nunca marketing_sends).
+ * "Falhas" aqui mistura jobs 'cancelled' (regra de negócio — ex. cliente
+ * bloqueada) e 'failed' (tentativa real que não saiu) — a dona não precisa
+ * da distinção técnica, só do motivo em português.
+ */
+function ReminderExtendedPanel({
+  templateKey,
+  stats,
+  isLoading,
+  isError,
+  onRetry,
+}: {
+  templateKey: ReminderTemplateKey;
+  stats: ReminderPanelStats | undefined;
+  isLoading: boolean;
+  isError: boolean;
+  onRetry: () => void;
+}) {
+  if (isLoading) {
+    return (
+      <div className="rounded-2xl border border-border/60 bg-card p-6 text-sm text-muted-foreground">
+        Carregando números reais dos lembretes…
+      </div>
+    );
+  }
+  if (isError || !stats) {
+    return (
+      <div className="rounded-2xl border border-border/60 bg-card p-6 space-y-3">
+        <p className="text-sm text-muted-foreground">
+          Não foi possível carregar os números reais dos lembretes agora.
+        </p>
+        <Button variant="outline" size="sm" onClick={onRetry}>
+          Tentar de novo
+        </Button>
+      </div>
+    );
+  }
+
+  const t = stats.byTemplate[templateKey];
+  const failureEntries = REMINDER_SKIP_CATEGORIES.map((cat) => ({
+    label: REMINDER_SKIP_CATEGORY_LABEL[cat],
+    count: t.failedByReason[cat],
+  })).filter((e) => e.count > 0);
+
+  return (
+    <div className="rounded-2xl border border-border/60 bg-card p-6 space-y-5">
+      <div className="text-xs uppercase tracking-wider text-muted-foreground">
+        {REMINDER_TEMPLATE_LABEL[templateKey]} — número real de envios
+      </div>
+
+      <div className="grid grid-cols-3 gap-3">
+        <MiniStat label="Hoje" value={String(t.sentToday)} />
+        <MiniStat label="Últimos 7 dias" value={String(t.sent7d)} />
+        <MiniStat label="Últimos 30 dias" value={String(t.sent30d)} />
+      </div>
+
+      <div className="flex items-center gap-2 text-sm">
+        <Clock3 className="w-4 h-4 text-muted-foreground" />
+        <span>
+          Próximo envio agendado:{" "}
+          {t.nextScheduledAtIso
+            ? new Date(t.nextScheduledAtIso).toLocaleString("pt-BR", {
+                day: "2-digit",
+                month: "2-digit",
+                hour: "2-digit",
+                minute: "2-digit",
+              })
+            : "Nenhum agendado"}
+        </span>
+      </div>
+
+      {t.failedTotal > 0 && (
+        <div>
+          <div className="text-xs uppercase tracking-wider text-muted-foreground mb-2">
+            Não enviados ({t.failedTotal})
+          </div>
+          <ul className="space-y-1.5">
+            {failureEntries.map((e) => (
+              <li key={e.label} className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">{e.label}</span>
+                <span className="font-medium tabular-nums">{e.count}</span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      {stats.optOutCount > 0 && (
+        <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-900/60 p-3 text-sm text-amber-800 dark:text-amber-300">
+          {stats.optOutCount}{" "}
+          {stats.optOutCount === 1
+            ? "cliente pediu para parar de receber lembretes"
+            : "clientes pediram para parar de receber lembretes"}
+          .
+        </div>
+      )}
+    </div>
+  );
 }
 
 function StatBig({

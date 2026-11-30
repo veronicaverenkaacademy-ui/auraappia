@@ -24,6 +24,51 @@ import {
   nameLength,
   generateAutomationName,
 } from "@/lib/marketing/automation-naming";
+import {
+  fetchReminderPerformanceMetrics,
+  REMINDER_TEMPLATE_KEYS,
+  type ReminderTemplateKey,
+} from "@/lib/reminders-panel.functions";
+
+function isReminderTemplateKey(key: string | null): key is ReminderTemplateKey {
+  return !!key && (REMINDER_TEMPLATE_KEYS as readonly string[]).includes(key);
+}
+
+/**
+ * FASE WA-2: lembrete_24h/lembrete_2h são as únicas automações de sistema
+ * que de fato enviam (pelo caminho central, nunca por marketing_sends) —
+ * ver reminders-panel.functions.ts. Pra essas duas, troca as métricas
+ * calculadas de marketing_sends (sempre "nunca executou", mesmo com envios
+ * reais) pelas métricas reais de whatsapp_messages, no MESMO formato
+ * (PerformanceMetrics) — os cards de UI existentes não mudam, só passam a
+ * mostrar números reais.
+ */
+async function applyRealReminderMetrics(
+  automations: AutomationWithMetrics[],
+): Promise<AutomationWithMetrics[]> {
+  const reminderRows = automations.filter((a) => isReminderTemplateKey(a.template_key));
+  if (reminderRows.length === 0) return automations;
+
+  const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+  const realMetricsById = new Map(
+    await Promise.all(
+      reminderRows.map(async (a) => {
+        const metrics = await fetchReminderPerformanceMetrics(
+          supabaseAdmin,
+          a.owner_id,
+          a.template_key as ReminderTemplateKey,
+        );
+        return [a.id, metrics] as const;
+      }),
+    ),
+  );
+
+  return automations.map((a) => {
+    const real = realMetricsById.get(a.id);
+    if (!real) return a;
+    return { ...a, metrics: real, state: deriveState(a.active, real) };
+  });
+}
 
 const CHANNELS = ["whatsapp", "sms", "email", "push", "instagram"] as const;
 
@@ -241,10 +286,11 @@ export const listAutomations = createServerFn({ method: "GET" })
       byAutomation.set(s.automation_id, list);
     }
 
-    return automations.map((a) => {
+    const withMetrics = automations.map((a) => {
       const metrics = computeMetrics(byAutomation.get(a.id) ?? []);
       return { ...a, metrics, state: deriveState(a.active, metrics) };
     });
+    return applyRealReminderMetrics(withMetrics);
   });
 
 export const IdInput = z.object({ id: z.string().uuid() }).strict();
@@ -266,11 +312,13 @@ export const getAutomation = createServerFn({ method: "GET" })
       .select("status, created_at, revenue_attributed")
       .eq("automation_id", data.id);
     const metrics = computeMetrics((sends ?? []) as SendRow[]);
-    return {
+    const withMetrics: AutomationWithMetrics = {
       ...(row as Automation),
       metrics,
       state: deriveState((row as Automation).active, metrics),
     };
+    const [result] = await applyRealReminderMetrics([withMetrics]);
+    return result;
   });
 
 export const createBlankAutomation = createServerFn({ method: "POST" })

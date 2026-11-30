@@ -8,6 +8,15 @@ export type AutomationCategory =
   | "datas"
   | "campanhas";
 
+// FASE WA-2: removidos os campos de métrica inventados — contador de
+// envios do dia, rótulo/valor da métrica de destaque e os dois carimbos de
+// horário (última e próxima execução) — este array nunca é importado por
+// nenhuma rota (confirmado por grep em todo src/), o CRUD real de
+// automações vive em src/lib/marketing.functions.ts + src/lib/marketing/
+// (tabela `automations`, métricas de marketing_sends ou, pros dois
+// lembretes centrais, de whatsapp_messages — ver reminders-panel.ts).
+// Mantidos só os campos de descrição/modelo estático (nome, texto,
+// categoria, botões, variáveis).
 export type Automation = {
   id: string;
   name: string;
@@ -17,11 +26,6 @@ export type Automation = {
   categoryLabel: string;
   channel: Channel;
   active: boolean;
-  sentToday: number;
-  metricLabel: string;
-  metricValue: string;
-  lastRun: string;
-  nextRun: string;
   trigger: string;
   message: string;
   buttons?: string[];
@@ -58,11 +62,6 @@ export const automations: Automation[] = [
     categoryLabel: "Agenda",
     channel: "whatsapp",
     active: true,
-    sentToday: 14,
-    metricLabel: "Taxa entrega",
-    metricValue: "98%",
-    lastRun: "há 12 min",
-    nextRun: "no próximo agendamento",
     trigger: "Ao criar um novo agendamento",
     message:
       "Olá {{nome}}! Seu horário para {{procedimento}} está reservado para {{data}} às {{hora}} com {{profissional}}. Endereço: {{endereço}}.",
@@ -77,11 +76,6 @@ export const automations: Automation[] = [
     categoryLabel: "Agenda",
     channel: "whatsapp",
     active: true,
-    sentToday: 12,
-    metricLabel: "Confirmação",
-    metricValue: "91%",
-    lastRun: "hoje, 08:00",
-    nextRun: "amanhã, 08:00",
     trigger: "24 horas antes do horário marcado",
     message:
       "Olá, {{nome}}! Passando para lembrar que amanhã às {{hora}} você tem um horário reservado para {{procedimento}}. Estamos te esperando! 💛",
@@ -96,11 +90,6 @@ export const automations: Automation[] = [
     categoryLabel: "Agenda",
     channel: "whatsapp",
     active: true,
-    sentToday: 8,
-    metricLabel: "Leitura",
-    metricValue: "97%",
-    lastRun: "hoje, 11:30",
-    nextRun: "hoje, 15:00",
     trigger: "2 horas antes do horário marcado",
     message: "Estamos te esperando em breve! Seu atendimento começa às {{hora}}. 💛",
     buttons: ["Estou chegando"],
@@ -114,11 +103,6 @@ export const automations: Automation[] = [
     categoryLabel: "Agenda",
     channel: "whatsapp",
     active: true,
-    sentToday: 1,
-    metricLabel: "Aceite",
-    metricValue: "100%",
-    lastRun: "hoje, 10:12",
-    nextRun: "sob demanda",
     trigger: "Ao alterar o horário de um agendamento",
     message:
       "Oi {{nome}}, seu horário de {{procedimento}} foi alterado para {{data}} às {{hora}}. Podemos confirmar?",
@@ -133,11 +117,6 @@ export const automations: Automation[] = [
     categoryLabel: "Agenda",
     channel: "whatsapp",
     active: true,
-    sentToday: 0,
-    metricLabel: "Reagendam.",
-    metricValue: "42%",
-    lastRun: "ontem",
-    nextRun: "sob demanda",
     trigger: "Ao cancelar um agendamento",
     message:
       "Oi {{nome}}, seu horário de {{procedimento}} em {{data}} foi cancelado. Quer remarcar para outra data?",
@@ -152,11 +131,6 @@ export const automations: Automation[] = [
     categoryLabel: "Pós-atendimento",
     channel: "whatsapp",
     active: true,
-    sentToday: 6,
-    metricLabel: "Resposta",
-    metricValue: "72%",
-    lastRun: "hoje, 13:40",
-    nextRun: "hoje, 17:00",
     trigger: "2 horas após concluir o atendimento",
     message:
       "Foi um prazer cuidar de você hoje, {{nome}}! Esperamos que tenha amado o resultado do {{procedimento}}. 💛",
@@ -171,11 +145,6 @@ export const automations: Automation[] = [
     categoryLabel: "Pós-atendimento",
     channel: "whatsapp",
     active: true,
-    sentToday: 2,
-    metricLabel: "Retorno 30d",
-    metricValue: "68%",
-    lastRun: "hoje, 14:10",
-    nextRun: "sob demanda",
     trigger: "Após o primeiro atendimento da cliente",
     message:
       "Parabéns pela sua primeira visita, {{nome}}! Seja muito bem-vinda à nossa família. 💛 Segue o manual de cuidados e um cupom especial para o seu próximo horário.",
@@ -190,11 +159,6 @@ export const automations: Automation[] = [
     categoryLabel: "Pós-atendimento",
     channel: "whatsapp",
     active: true,
-    sentToday: 4,
-    metricLabel: "Conversão",
-    metricValue: "38%",
-    lastRun: "hoje, 12:00",
-    nextRun: "amanhã, 10:00",
     trigger: "24 horas após o atendimento concluído",
     message:
       "{{nome}}, sua opinião é muito importante para nós! Poderia deixar uma avaliação rapidinho no Google? 💛",
@@ -209,11 +173,6 @@ export const automations: Automation[] = [
     categoryLabel: "Datas comemorativas",
     channel: "whatsapp",
     active: true,
-    sentToday: 1,
-    metricLabel: "Uso do cupom",
-    metricValue: "54%",
-    lastRun: "hoje, 09:00",
-    nextRun: "amanhã, 09:00",
     trigger: "Todo dia às 09:00 para aniversariantes",
     message:
       "Feliz aniversário, {{nome}}! 🎉 Preparamos um mimo para você: 20% off no seu próximo atendimento este mês.",
@@ -228,11 +187,6 @@ export const automations: Automation[] = [
     categoryLabel: "Reativação",
     channel: "whatsapp",
     active: true,
-    sentToday: 3,
-    metricLabel: "Retorno",
-    metricValue: "22%",
-    lastRun: "hoje, 09:30",
-    nextRun: "amanhã, 09:30",
     trigger: "30 dias sem retornar",
     message:
       "Oi {{nome}}, sentimos sua falta por aqui! Que tal marcar seu {{procedimento}} com um cupom exclusivo?",
@@ -247,11 +201,6 @@ export const automations: Automation[] = [
     categoryLabel: "Reativação",
     channel: "whatsapp",
     active: false,
-    sentToday: 0,
-    metricLabel: "Retorno",
-    metricValue: "14%",
-    lastRun: "há 3 dias",
-    nextRun: "pausada",
     trigger: "60 dias sem retornar",
     message: "{{nome}}, faz tempo! Preparamos 30% off e um brinde especial para te receber de volta. 💛",
     buttons: ["Quero voltar", "Falar com atendente"],
@@ -265,11 +214,6 @@ export const automations: Automation[] = [
     categoryLabel: "Fidelização",
     channel: "whatsapp",
     active: true,
-    sentToday: 0,
-    metricLabel: "Resgates",
-    metricValue: "31%",
-    lastRun: "há 2 dias",
-    nextRun: "dia 1 do mês",
     trigger: "Todo dia 1 às 10:00",
     message:
       "Olá {{nome}}! Você tem 240 pontos AURA disponíveis. Faltam 60 pontos para o próximo brinde. 💛",
@@ -284,11 +228,6 @@ export const automations: Automation[] = [
     categoryLabel: "Fidelização",
     channel: "whatsapp",
     active: true,
-    sentToday: 0,
-    metricLabel: "Indicações",
-    metricValue: "12 este mês",
-    lastRun: "há 1 dia",
-    nextRun: "sob demanda",
     trigger: "Após o 2º atendimento da cliente",
     message:
       "{{nome}}, indique uma amiga e vocês duas ganham! Compartilhe seu link exclusivo e receba pontos + cashback.",
@@ -303,11 +242,6 @@ export const automations: Automation[] = [
     categoryLabel: "Fidelização",
     channel: "whatsapp",
     active: true,
-    sentToday: 2,
-    metricLabel: "Uso",
-    metricValue: "47%",
-    lastRun: "hoje, 10:00",
-    nextRun: "amanhã, 10:00",
     trigger: "Sempre que houver saldo > R$ 20",
     message: "{{nome}}, você tem R$ 45 de cashback para usar até o fim do mês! 💛",
     buttons: ["Agendar horário", "Ver saldo"],
