@@ -6,6 +6,7 @@ import { AppShell } from "@/components/app-shell";
 import { Button } from "@/components/ui/button";
 import { listNotifications, markNotificationRead } from "@/lib/notifications.functions";
 import { categorizeNotificationsError } from "@/lib/notifications-error-category";
+import { resolveNotificationNavigationTarget } from "@/lib/notifications-navigation";
 
 export const Route = createFileRoute("/_authenticated/avisos")({
   head: () => ({
@@ -88,35 +89,41 @@ function Avisos() {
         ) : (
           <div className="space-y-2">
             {notifications.map((n) => {
-              // Item 1.1 da FASE J: tocar num aviso com agendamento ligado
-              // abre o detalhe dele direto na Agenda — notification só vai
-              // na URL se ainda não foi lido (a Agenda marca como lido ao abrir).
-              const openInAgenda = n.appointment_id
-                ? () =>
-                    navigate({
-                      to: "/agenda",
-                      search: n.read_at
-                        ? { appointment: n.appointment_id! }
-                        : { appointment: n.appointment_id!, notification: n.id },
-                    })
-                : undefined;
+              // FASE WA-3: decisão de destino (ficha da cliente vs. detalhe
+              // na Agenda vs. sem link) vive em resolveNotificationNavigationTarget
+              // (lógica pura, testada isoladamente) — aqui só traduzimos pra
+              // navigate(). Item 1.1 da FASE J: notification só vai na URL
+              // da Agenda se ainda não foi lido (a Agenda marca como lido
+              // ao abrir); a ficha da cliente não precisa disso.
+              const target = resolveNotificationNavigationTarget(n);
+              const openNotification = !target
+                ? undefined
+                : target.kind === "client"
+                  ? () => navigate({ to: "/clientes/$id", params: { id: target.clientId } })
+                  : () =>
+                      navigate({
+                        to: "/agenda",
+                        search: n.read_at
+                          ? { appointment: target.appointmentId }
+                          : { appointment: target.appointmentId, notification: n.id },
+                      });
               return (
                 <div
                   key={n.id}
-                  role={openInAgenda ? "button" : undefined}
-                  tabIndex={openInAgenda ? 0 : undefined}
-                  onClick={openInAgenda}
+                  role={openNotification ? "button" : undefined}
+                  tabIndex={openNotification ? 0 : undefined}
+                  onClick={openNotification}
                   onKeyDown={
-                    openInAgenda
+                    openNotification
                       ? (e) => {
-                          if (e.key === "Enter" || e.key === " ") openInAgenda();
+                          if (e.key === "Enter" || e.key === " ") openNotification();
                         }
                       : undefined
                   }
                   className={
                     "rounded-2xl border p-4 flex items-start gap-3 " +
                     (n.read_at ? "border-border/40 opacity-60" : "border-border/60 bg-card") +
-                    (openInAgenda ? " cursor-pointer" : "")
+                    (openNotification ? " cursor-pointer" : "")
                   }
                 >
                   <div className="min-w-0 flex-1">

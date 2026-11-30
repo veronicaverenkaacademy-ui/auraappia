@@ -1000,6 +1000,15 @@ function ReminderExtendedPanel({
         </div>
       )}
 
+      {t.cancelledRescheduledCount > 0 && (
+        <div className="flex items-center justify-between text-sm">
+          <span className="text-muted-foreground">
+            Cancelado porque o horário foi desmarcado ou alterado
+          </span>
+          <span className="font-medium tabular-nums">{t.cancelledRescheduledCount}</span>
+        </div>
+      )}
+
       {stats.optOutCount > 0 && (
         <div className="rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200/60 dark:border-amber-900/60 p-3 text-sm text-amber-800 dark:text-amber-300">
           {stats.optOutCount}{" "}

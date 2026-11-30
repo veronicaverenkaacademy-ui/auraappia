@@ -11,8 +11,16 @@
 // para central-reminder-scheduler.server.ts (template pelo número central da
 // AURA) ANTES de chegar em renderMessageForJob/WhatsAppMessageService. Os
 // ramos de reminder ali dentro ficaram inalcançáveis de propósito — não
-// removidos, pra não arriscar uma edição maior num arquivo legado que
-// continua ativo para appointment_confirmation/appointment_created.
+// removidos, pra não arriscar uma edição maior num arquivo legado.
+//
+// FASE WA-3: appointment_confirmation/appointment_created TAMBÉM não chegam
+// mais a renderMessageForJob/WhatsAppMessageService (provider por salão, que
+// saiu do app — FASE LIMPEZA-1) — processOneJob cancela esses dois tipos
+// antes disso, sem tentar enviar. Confirmado em produção (30/11/2026): 0
+// jobs desses dois tipos existem hoje (o trigger que os cria só roda com
+// whatsapp_instances conectada, e essa tabela tem 0 linhas) — o desvio é
+// defensivo, pra nunca mais tentar o caminho individual se algum job desses
+// aparecer.
 import {
   formatDateBR,
   formatTimeBR,
@@ -126,6 +134,31 @@ async function processOneJob(
       supabaseAdmin,
       job as ClaimedJob & { type: "appointment_reminder_24h" | "appointment_reminder_2h" },
     );
+  }
+
+  // FASE WA-3 (decisão da dona): o aviso imediato de agendamento pelo
+  // WhatsApp individual (appointment_confirmation/appointment_created)
+  // nunca foi enviado a ninguém de verdade — o gatilho que insere esses
+  // jobs (enqueue_appointment_created_job(), migration 20260817200000) só
+  // roda se existir uma whatsapp_instances conectada pra este owner_id, e
+  // em produção essa tabela tem 0 linhas (confirmado por SELECT em
+  // 30/11/2026 — nenhum job desses dois tipos existe hoje). Mesmo assim,
+  // se algum já existisse ou um teste manual criasse um, nunca deve passar
+  // pelo caminho individual (WhatsAppMessageService, provider por salão,
+  // que saiu do app — ver FASE LIMPEZA-1): cancela sem tentar enviar, sem
+  // contar como falha (não entra em `failed`/`failedByMetaCode` — só em
+  // `cancelled`, e os dois tipos já ficam de fora de reminderSkipReasons
+  // por tipo em central-reminder-skip-reason.ts). O trigger de banco em si
+  // NÃO é removido nesta fase (exigiria migração) — fica pra Fase 5.
+  if (job.type === "appointment_confirmation" || job.type === "appointment_created") {
+    console.log(
+      `[scheduler] job ${job.id} tipo '${job.type}' (caminho individual, descontinuado na FASE LIMPEZA-1) — cancelado sem tentativa de envio.`,
+    );
+    await supabaseAdmin
+      .from("notification_jobs")
+      .update({ status: "cancelled", last_error: null })
+      .eq("id", job.id);
+    return "cancelled";
   }
 
   const { message, skip, appointmentStartsAt } = await renderMessageForJob(supabaseAdmin, job);

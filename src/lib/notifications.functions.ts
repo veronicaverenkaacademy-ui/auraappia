@@ -17,8 +17,29 @@ export type AppNotification = {
   title: string;
   body: string;
   appointment_id: string | null;
+  /**
+   * FASE WA-3: client_id do agendamento ligado a este aviso (via
+   * appointment_id -> appointments.client_id, embed já usado em
+   * src/lib/agenda.ts) — não existe coluna client_id em app_notifications
+   * (sem migração nesta fase), então isto é o jeito honesto de saber se dá
+   * pra levar direto pra ficha da cliente. `null` quando o agendamento não
+   * existe mais, não tem cliente vinculada, ou o aviso não tem
+   * appointment_id — nesses casos não há link.
+   */
+  client_id: string | null;
   read_at: string | null;
   created_at: string;
+};
+
+type AppNotificationRow = {
+  id: string;
+  kind: string;
+  title: string;
+  body: string;
+  appointment_id: string | null;
+  read_at: string | null;
+  created_at: string;
+  appointment: { client_id: string | null } | null;
 };
 
 export const listNotifications = createServerFn({ method: "GET" })
@@ -26,11 +47,22 @@ export const listNotifications = createServerFn({ method: "GET" })
   .handler(async ({ context }): Promise<AppNotification[]> => {
     const { data, error } = await context.supabase
       .from("app_notifications")
-      .select("id, kind, title, body, appointment_id, read_at, created_at")
+      .select(
+        "id, kind, title, body, appointment_id, read_at, created_at, appointment:appointments(client_id)",
+      )
       .order("created_at", { ascending: false })
       .limit(50);
     if (error) throw new Error(error.message);
-    return data ?? [];
+    return ((data ?? []) as unknown as AppNotificationRow[]).map((row) => ({
+      id: row.id,
+      kind: row.kind,
+      title: row.title,
+      body: row.body,
+      appointment_id: row.appointment_id,
+      client_id: row.appointment?.client_id ?? null,
+      read_at: row.read_at,
+      created_at: row.created_at,
+    }));
   });
 
 export const getUnreadNotificationsCount = createServerFn({ method: "GET" })

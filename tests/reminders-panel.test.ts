@@ -27,6 +27,7 @@ test("aggregateReminderStats: sem nenhum dado — tudo zerado/null, nunca lança
     assert.equal(t.deliveryRatePct, null);
     assert.equal(t.readRatePct, null);
     assert.equal(t.failedTotal, 0);
+    assert.equal(t.cancelledRescheduledCount, 0);
     assert.equal(t.pendingCount, 0);
     assert.equal(t.nextScheduledAtIso, null);
   }
@@ -197,6 +198,39 @@ test("aggregateReminderStats: entrega/leitura calculadas só de whatsapp_message
   assert.equal(t.readRatePct, 50);
 });
 
+test("aggregateReminderStats: cancelado por agendamento desmarcado/alterado (last_error=null) nunca entra em failedTotal/failedByReason", () => {
+  const now = new Date("2026-11-30T12:00:00Z");
+  const jobs: ReminderJobRow[] = [
+    {
+      // Único escritor que cancela um job de lembrete SEM last_error é o
+      // trigger de banco disparado pelo PRÓPRIO agendamento cancelado/
+      // alterado (ver docstring de cancelledRescheduledCount).
+      type: "appointment_reminder_24h",
+      status: "cancelled",
+      last_error: null,
+      sent_at: null,
+      scheduled_for: now.toISOString(),
+    },
+    {
+      type: "appointment_reminder_24h",
+      status: "cancelled",
+      last_error: "Telefone inválido.",
+      sent_at: null,
+      scheduled_for: now.toISOString(),
+    },
+  ];
+  const stats = aggregateReminderStats(jobs, [], 0, now);
+  const t = stats.byTemplate.lembrete_24h;
+  assert.equal(t.cancelledRescheduledCount, 1);
+  assert.equal(
+    t.failedTotal,
+    1,
+    "só a cancelada POR MOTIVO (last_error preenchido) conta como falha",
+  );
+  assert.equal(t.failedByReason.telefone_invalido, 1);
+  assert.equal(t.failedByReason.outro, 0, "a cancelada sem last_error nunca cai em 'outro'");
+});
+
 test("aggregateReminderStats: optOutCount é só repassado, nunca recalculado/inventado", () => {
   const now = new Date("2026-11-30T12:00:00Z");
   const stats = aggregateReminderStats([], [], 3, now);
@@ -217,19 +251,35 @@ test("computeReminderPerformanceMetrics: sem mensagens — Estados Inteligentes 
   });
 });
 
-test("computeReminderPerformanceMetrics: mistura de status — sentCount conta TODAS as tentativas, taxas sobre o total", () => {
+test("computeReminderPerformanceMetrics: mistura de status — sentCount conta TODAS as tentativas, taxas só sobre as finalizadas (FASE WA-3: mesmo denominador da aba Estatísticas)", () => {
   const m = computeReminderPerformanceMetrics([
     { status: "sent", created_at: "2026-11-01T00:00:00Z" },
     { status: "delivered", created_at: "2026-11-02T00:00:00Z" },
     { status: "read", created_at: "2026-11-03T00:00:00Z" },
     { status: "failed", created_at: "2026-11-04T00:00:00Z" },
   ]);
-  assert.equal(m.sentCount, 4);
-  assert.equal(m.deliveryRate, 50); // delivered+read = 2/4
-  assert.equal(m.readRate, 25); // read = 1/4
+  assert.equal(
+    m.sentCount,
+    4,
+    "sentCount continua contando TODAS as tentativas, inclusive a falhada",
+  );
+  // finalized = sent+delivered+read = 3 (a 'failed' nunca entra no denominador).
+  assert.equal(m.deliveryRate, 67); // delivered+read = 2/3 = 66.67% -> 67
+  assert.equal(m.readRate, 33); // read = 1/3 = 33.33% -> 33
   assert.equal(m.responseRate, null); // sem conceito de resposta de marketing pra lembrete central
   assert.equal(m.revenueAttributed, null);
-  assert.equal(m.lastSendAt, "2026-11-04T00:00:00Z");
+  assert.equal(m.lastSendAt, "2026-11-04T00:00:00Z"); // lastSendAt olha TODAS as tentativas, não só finalizadas
+});
+
+test("computeReminderPerformanceMetrics: só 'failed'/'pending' — nenhuma finalizada, taxas null (nunca 0% fingindo real)", () => {
+  const m = computeReminderPerformanceMetrics([
+    { status: "failed", created_at: "2026-11-01T00:00:00Z" },
+    { status: "pending", created_at: "2026-11-02T00:00:00Z" },
+  ]);
+  assert.equal(m.sentCount, 2);
+  assert.equal(m.deliveryRate, null);
+  assert.equal(m.readRate, null);
+  assert.equal(m.lastSendAt, "2026-11-02T00:00:00Z");
 });
 
 // ---------------- resolveReminderPanelOwnerId (controle de acesso + isolamento) ----------------
