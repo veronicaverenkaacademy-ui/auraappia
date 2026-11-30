@@ -73,9 +73,24 @@ export type ReminderTemplateStats = {
   /** null = nenhum dado de entrega/leitura confiável nesta janela (nunca mostrar 0% fingindo que é real). */
   deliveryRatePct: number | null;
   readRatePct: number | null;
-  /** Falhas/cancelamentos agrupados por motivo (status IN ('failed','cancelled')), nunca o texto técnico bruto. */
+  /**
+   * Falhas/cancelamentos REAIS agrupados por motivo (status IN
+   * ('failed','cancelled') com last_error preenchido — regra de negócio ou
+   * erro técnico de envio), nunca o texto técnico bruto. NUNCA inclui o
+   * cancelamento por horário desmarcado/alterado — esse fica em
+   * `cancelledRescheduledCount` (FASE WA-3), que não é uma falha.
+   */
   failedByReason: Record<ReminderSkipCategory, number>;
   failedTotal: number;
+  /**
+   * FASE WA-3: jobs 'cancelled' SEM last_error — o único escritor que
+   * cancela um job de lembrete assim é o trigger de banco
+   * enqueue_appointment_whatsapp_jobs() (20260817200000...sql:49-55),
+   * disparado só quando o PRÓPRIO agendamento foi cancelado/alterado.
+   * Nunca é uma falha de envio — separado de failedTotal/failedByReason pra
+   * não aparecer como "falha" no painel.
+   */
+  cancelledRescheduledCount: number;
   /** Jobs ainda pendentes (aguardando o horário de disparo ou retry). */
   pendingCount: number;
   /** ISO do próximo envio agendado (menor scheduled_for pendente futuro), ou null se não houver nenhum. */
@@ -98,6 +113,7 @@ function emptyTemplateStats(): ReminderTemplateStats {
     readRatePct: null,
     failedByReason: emptyReminderSkipCounts(),
     failedTotal: 0,
+    cancelledRescheduledCount: 0,
     pendingCount: 0,
     nextScheduledAtIso: null,
   };
@@ -143,7 +159,12 @@ export function aggregateReminderStats(
         if (sentMs >= thirtyDaysStart) stats.sent30d++;
       }
 
-      if (job.status === "failed" || job.status === "cancelled") {
+      if (job.status === "cancelled" && job.last_error === null) {
+        // Cancelado pelo trigger de banco porque o PRÓPRIO agendamento foi
+        // desmarcado/alterado — nunca uma falha de envio (ver docstring de
+        // cancelledRescheduledCount).
+        stats.cancelledRescheduledCount++;
+      } else if (job.status === "failed" || job.status === "cancelled") {
         const category = categorizeReminderSkipReason(job.last_error) ?? "outro";
         stats.failedByReason[category]++;
         stats.failedTotal++;
@@ -327,31 +348,48 @@ export type BasicPerformanceMetrics = {
 
 type MessageRowForMetrics = { status: string; created_at: string };
 
-/** Pura: dado as linhas de whatsapp_messages JÁ FILTRADAS por owner/template, calcula as métricas. */
+/**
+ * Pura: dado as linhas de whatsapp_messages JÁ FILTRADAS por owner/template,
+ * calcula as métricas. `sentCount` é o total de tentativas (todas as
+ * linhas, qualquer status) — o que o card "Enviadas" já mostrava antes.
+ *
+ * FASE WA-3 (consistência do painel): deliveryRate/readRate agora usam o
+ * MESMO denominador que a aba Estatísticas estendida
+ * (aggregateReminderStats em whatsapp_messages) — só mensagens com status
+ * FINAL conhecido (sent/delivered/read), nunca 'pending'/'failed'/
+ * 'uncertain' (ainda não sabemos, ou sabemos que não chegou). Sem isso, uma
+ * tentativa que falhou de verdade entrava no denominador e inflava a taxa
+ * de "não entregues" — os dois cartões (resumo e aba) agora concordam.
+ */
 export function computeReminderPerformanceMetrics(
   messages: MessageRowForMetrics[],
 ): BasicPerformanceMetrics {
   const sentCount = messages.length;
-  if (sentCount === 0) {
+  const lastSendAt =
+    sentCount === 0
+      ? null
+      : messages.reduce(
+          (max, m) => (m.created_at > max ? m.created_at : max),
+          messages[0].created_at,
+        );
+
+  const finalized = messages.filter((m) => ["sent", "delivered", "read"].includes(m.status));
+  if (finalized.length === 0) {
     return {
-      sentCount: 0,
+      sentCount,
       deliveryRate: null,
       readRate: null,
       responseRate: null,
       revenueAttributed: null,
-      lastSendAt: null,
+      lastSendAt,
     };
   }
-  const delivered = messages.filter((m) => ["delivered", "read"].includes(m.status)).length;
-  const read = messages.filter((m) => m.status === "read").length;
-  const lastSendAt = messages.reduce(
-    (max, m) => (m.created_at > max ? m.created_at : max),
-    messages[0].created_at,
-  );
+  const delivered = finalized.filter((m) => ["delivered", "read"].includes(m.status)).length;
+  const read = finalized.filter((m) => m.status === "read").length;
   return {
     sentCount,
-    deliveryRate: Math.round((delivered / sentCount) * 100),
-    readRate: Math.round((read / sentCount) * 100),
+    deliveryRate: Math.round((delivered / finalized.length) * 100),
+    readRate: Math.round((read / finalized.length) * 100),
     // Sem conceito de "resposta de marketing" pra lembrete central (a
     // confirmação por botão é um fluxo diferente, de agendamento — nunca
     // misturar os dois) e sem atribuição de receita implementada ainda.
