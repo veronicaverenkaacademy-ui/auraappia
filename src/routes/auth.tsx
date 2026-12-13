@@ -514,19 +514,15 @@ function AuthPage() {
     // recuperável (ver hasSignupInProgress no useEffect acima).
     if (search.signup) markSignupInProgress();
     try {
+      // FASE SEG-FIX-3 (13/12/2026): não grava mais `options.data.user_type`
+      // aqui — esse metadata era lido pelo trigger grant_admin_on_new_user
+      // sem nenhuma checagem server-side (qualquer chamador direto do SDK
+      // do Supabase podia se autodeclarar profissional). O trigger agora é
+      // um no-op (ver migração 20261213150000); a concessão do papel
+      // continua acontecendo normalmente por claimProfessionalRole (chamada
+      // em finishLogin, acima), que não depende deste metadata.
       const { error } = await supabase.auth.signInWithOtp({
         phone: normalized(phone),
-        // Metadata só é gravada se essa verificação criar um auth.users novo
-        // (login de telefone já existente ignora). ATENÇÃO (requisito 7 da
-        // FASE AUTH-1): isso é lido pelo trigger grant_admin_on_new_user
-        // SEM nenhuma checagem server-side — qualquer chamador direto do
-        // SDK do Supabase (não só este app) pode mandar esse metadata e se
-        // autodeclarar profissional. Comportamento PRÉ-EXISTENTE, mantido
-        // sem mudança por falta de autorização pra mexer no trigger — ver
-        // relatório desta fase. claimProfessionalRole (chamada em
-        // finishLogin, acima) é o caminho NOVO e seguro; este continua
-        // existindo em paralelo só pra não quebrar o comportamento atual.
-        ...(search.signup ? { options: { data: { user_type: "professional" } } } : {}),
       });
       if (error) {
         toast.error(phoneAuthErrorMessage(error));
